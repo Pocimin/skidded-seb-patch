@@ -1,0 +1,247 @@
+# Non-Kiosk Fork Notes
+
+> This document is stored in the `patch-seb` project folder for convenience. All source paths below are
+> relative to the solution root (`sebpatch\`), not to `patch-seb\`.
+
+This fork converts Safe Exam Browser (SEB) into a **standard, non-restrictive browser application** for
+research and educational purposes. It does not attempt to control or restrict the user's operating
+system: no input interception, no kiosk-mode shell manipulation, no forced focus, no application
+switching restrictions. Application switching, window management and all system shortcuts follow the
+operating system's default behavior at all times.
+
+This document lists every change made compared to the upstream source tree and explains why it was
+necessary.
+
+---
+
+## 1. Keyboard and mouse input interception (removed)
+
+Upstream SEB installs two global low-level Windows hooks (`SetWindowsHookEx` with `WH_KEYBOARD_LL` and
+`WH_MOUSE_LL`) and uses them to block input system-wide.
+
+### `SafeExamBrowser.Monitoring\Keyboard\KeyboardInterceptor.cs`
+- **Was:** Registered a global `WH_KEYBOARD_LL` hook via `INativeMethods.RegisterKeyboardHook` and blocked
+  the `Apps` key, `Esc`, `F1`-`F12`, the left/right Windows keys, `PrintScreen`, `Alt+Esc`, `Alt+F4`,
+  `Alt+Space`, `Ctrl+C/V/X`, `Ctrl+Esc` and all injected (programmatically sent) key events, according to
+  `KeyboardSettings`.
+- **Now:** A documented no-op. No hook is installed; `Start()`/`Stop()` only log. The constructor no longer
+  takes `INativeMethods`/`KeyboardSettings`. All system shortcuts are handled exclusively by the operating
+  system.
+- **Why necessary:** This was the single component that intercepted keyboard input for the whole session.
+
+### `SafeExamBrowser.Monitoring\Mouse\MouseInterceptor.cs`
+- **Was:** Registered a global `WH_MOUSE_LL` hook and blocked the auxiliary, middle and right mouse buttons
+  according to `MouseSettings`.
+- **Now:** A documented no-op. No hook is installed. All mouse buttons behave as the OS and the hosted
+  browser define.
+- **Why necessary:** Same as above, for mouse input.
+
+### `SafeExamBrowser.Monitoring.Contracts\Keyboard\IKeyboardInterceptor.cs`, `...\Mouse\IMouseInterceptor.cs`
+- XML documentation updated to reflect that interception no longer occurs (contracts retained for
+  compatibility).
+
+### `SafeExamBrowser.Client\Operations\KeyboardInterceptorOperation.cs` / `MouseInterceptorOperation.cs`
+- Log messages updated; the operations remain in the client startup sequence as explicit no-ops so the
+  progress reporting (splash screen) and shutdown sequence stay intact.
+
+**Note:** The underlying hook implementations (`SafeExamBrowser.WindowsApi\Hooks\KeyboardHook.cs`,
+`MouseHook.cs`) remain in the codebase as unused infrastructure. The `KeyboardSettings`/`MouseSettings`
+configuration sections (`AllowEsc`, `AllowAltF4`, `AllowSystemKey`, `AllowRightButton`, ...) are retained
+for configuration-file compatibility but have **no effect** in this build.
+
+---
+
+## 2. Kiosk-mode window management and OS lockdown (removed)
+
+### `SafeExamBrowser.Runtime\Operations\Session\KioskModeOperation.cs`
+- **Was:** Implemented the two kiosk modes from the session configuration:
+  - `CreateNewDesktop` - created a hidden, randomly named Windows desktop (`IDesktopFactory.CreateRandom`),
+    switched the whole session onto it and monitored it (`DesktopMonitor`), and
+  - `DisableExplorerShell` - **terminated `explorer.exe`** (`IExplorerShell.Terminate`) and hid all shell
+    windows.
+- **Now:** A documented no-op for any configured kiosk mode. No custom desktop is created and the explorer
+  shell is never terminated or restarted. The constructor no longer takes
+  `IDesktopFactory`/`IDesktopMonitor`/`IExplorerShell`/`IProcessFactory`.
+- **Why necessary:** This is the core OS lockdown: killing the shell removes the taskbar and Start menu and
+  prevents normal application switching; a private desktop hides the user's entire session.
+
+### `SafeExamBrowser.Monitoring\Display\DisplayMonitor.cs`
+- **Was:** Called `SystemParametersInfo(SPI_SETWORKAREA, ...)` to **shrink the global Windows working
+  area** around the SEB taskbar (pushing other applications' maximized windows off the real taskbar), and
+  removed the desktop wallpaper on Windows 7.
+- **Now:** No operating system state is modified. The working area and wallpaper are left exactly as
+  configured by the user. Display change monitoring is retained only to re-layout SEB's *own* shell windows
+  (taskbar/action center). The constructor no longer takes `INativeMethods`/`ISystemInfo`.
+- **Why necessary:** Changing the system working area is a global OS modification that affects every
+  application; removing the wallpaper alters the user's desktop.
+
+### `SafeExamBrowser.Client\Responsibilities\MonitoringResponsibility.cs`
+- **Was:** 
+  - Re-terminated `explorer.exe` whenever a new instance was detected
+    (`ApplicationMonitor.ExplorerStarted` -> `IExplorerShell.Terminate`).
+  - Showed the SEB lock screen when sticky keys, ease of access, cursor configuration or user session
+    changes (Win+L / user switch) were detected, and started the corresponding system monitoring.
+- **Now:** Only observes display changes to re-layout SEB's own shell windows. No explorer reaction, no
+  accessibility/session lock screens, no system sentinel monitoring of sticky keys / ease of access /
+  cursors. The constructor no longer takes `IApplicationMonitor`/`IExplorerShell`/`ICoordinator`.
+- **Why necessary:** These handlers punished normal operating system usage (restarting explorer, changing
+  accessibility settings, locking the workstation) with a lockdown screen.
+
+### `SafeExamBrowser.Client\Operations\WindowGuardOperation.cs`
+- **Was:** Activated the `WindowGuard`, which applies `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` to
+  every application window so SEB windows vanish from screenshots, screen recordings and remote-view
+  tools (unless proctoring or window capture was explicitly allowed by the configuration).
+- **Now:** Always deactivates the guard. The application's windows can be captured like any other window.
+- **Why necessary:** Capture exclusion is a stealth feature of the kiosk build, not something a normal
+  desktop application does.
+
+### `SafeExamBrowser.Monitoring\Applications\ApplicationMonitor.cs`
+- **Was (upstream):** Enforced application blacklists/whitelists: terminated or hid blacklisted processes
+  at startup and while running (periodic timer + foreground-window system hooks), and fired
+  `TerminationFailed` which led to a lock screen.
+- **Prior fork state:** Enforcement was already disabled via commented-out code, but left dead fields
+  (`captureHookId`, `foregroundHookId`) that produced compiler warnings (CS0169) and obscured the intent.
+- **Now:** Class documentation states the disabled enforcement; `Initialize`/`Start`/`Stop` log the
+  disabled state; the dead hook-ID fields were removed. The public API (events, `TryGetActiveApplication`,
+  `TryTerminate`) is retained for the screen proctoring module and external application support.
+- **Why necessary:** Process termination and window hiding are application-level restrictions.
+
+---
+
+## 3. Accessibility and environment restrictions (removed)
+
+### `SafeExamBrowser.Runtime\Operations\Session\SessionIntegrityOperation.cs`
+- **Was:** Force-disabled Windows Sticky Keys (`SystemParametersInfo(SPI_SETSTICKYKEYS, ...)`) unless
+  allowed by configuration, verified the cursor and ease of access configurations, and **aborted the
+  session** if they were "compromised".
+- **Now:** A documented no-op. All accessibility features remain fully available and are never modified or
+  verified. The constructor no longer takes `ISystemSentinel`.
+- **Why necessary:** Disabling accessibility features and aborting on their use is OS lockdown.
+
+### `SafeExamBrowser.Runtime\Operations\Session\RemoteSessionOperation.cs`
+- **Was:** Aborted the session when a remote desktop session was detected while
+  `Service.DisableRemoteConnections` was configured.
+- **Now:** Logs the detection result but never aborts; remote sessions are allowed, as for any normal
+  desktop application.
+
+### `SafeExamBrowser.Runtime\Operations\Session\VirtualMachineOperation.cs`
+- **Was:** Aborted the session when a virtual machine was detected while
+  `Security.VirtualMachinePolicy == Deny` was configured.
+- **Now:** Logs the detection result but never aborts; virtual machines are allowed (important for
+  research and educational use).
+
+### `SafeExamBrowser.Runtime\CompositionRoot.cs`, `SafeExamBrowser.Client\CompositionRoot.cs`
+- Updated to the new constructor signatures; removed the now-unused `DesktopFactory`, `DesktopMonitor`,
+  `ExplorerShell`, `SystemSentinel` (runtime) and `NativeMethods` (runtime) constructions.
+
+---
+
+## 4. Behavior summary of this build
+
+| Area | Upstream SEB | This fork |
+|---|---|---|
+| Keyboard shortcuts (Alt+Tab, Alt+F4, Win, Esc, F1-F12, Ctrl+C/V/X, PrintScreen) | Blocked system-wide via `WH_KEYBOARD_LL` | Handled by the operating system |
+| Mouse buttons (right/middle/auxiliary) | Blocked system-wide via `WH_MOUSE_LL` | Handled by the operating system and the browser |
+| Windows explorer shell | Terminated or bypassed (kiosk mode) | Never touched; runs normally |
+| Windows desktop | Replaced by a private desktop (kiosk mode) | User's default desktop |
+| Global working area / wallpaper | Overridden (`SPI_SETWORKAREA`) / removed | Never modified |
+| Sticky keys / ease of access / cursors | Disabled, verified, session aborted on change | Never touched, never verified |
+| Lock screens (session change, accessibility, applications) | Shown on many events | Only remaining: display-configuration policy from the loaded config file |
+| Other applications | Blacklisted processes terminated/hidden | Never terminated or hidden |
+| Screen capture of app windows | Excluded via `SetWindowDisplayAffinity` | Normal capture behavior |
+| Remote sessions / virtual machines | Start aborted per policy | Allowed, detection only logged |
+| Sleep prevention (`SetThreadExecutionState`) | Config-driven (`Display/System AlwaysOn`) | Unchanged (config-driven, off by default) |
+
+## 5. Notes and follow-ups
+
+- **Unit test projects** (`*.UnitTests`) still reference the old constructor signatures of
+  `KioskModeOperation`, `SessionIntegrityOperation`, `MonitoringResponsibility`, etc. They are not part of
+  the runtime build; update them if you re-enable test runs.
+- The SEB taskbar (if enabled via `UserInterface.Taskbar.EnableTaskbar`) is now a plain overlay window on
+  top of the normal Windows taskbar, since the global working area is no longer modified. Disable it via
+  configuration if you do not want it.
+- The lock screen is still used for the *display-configuration policy check* (`Display.AllowedDisplays`,
+  `InternalDisplayOnly`) that may be present in a loaded configuration file. This is a configuration-based
+  policy of the application itself, not an operating system restriction. Remove the values from your
+  configuration or neutralize `ValidateConfiguration` if you also want to drop that policy.
+- The `SafeExamBrowser.WindowsApi\Hooks\*` and `SafeExamBrowser.WindowsApi\Desktops\*` infrastructure is
+  now unused by the application and could be deleted in a future cleanup pass.
+- Identity strings: see section 7 for the completed "Vichingo455" -> "rexnjordy" rename and its behavior
+  notes.
+
+## 6. Build system changes
+
+- `SafeExamBrowser.Runtime\SafeExamBrowser.Runtime.csproj`: Removed the OpenCover code-coverage import
+  (`OpenCover.4.7.1221`) and its `EnsureNuGetPackageBuildImports` guard target. OpenCover is only used for
+  test coverage on CI; the missing `packages` folder in this copy made every Runtime build fail with a
+  NuGet restore error.
+- NuGet packages were restored via the official `nuget.exe` CLI with
+  `nuget restore SafeExamBrowser.sln -Source https://api.nuget.org/v3/index.json`. The machine's
+  `%AppData%\NuGet\NuGet.Config` contains an **empty** `<packageSources>` list, so the source had to be
+  passed explicitly (the user config was not modified). The restore filled `sebpatch\packages\` and the
+  global `~\.nuget\packages\` cache.
+- `SafeExamBrowser.Configuration\Integrity\IntegrityModule.cs`: Fixed two pre-existing CS0168 warnings
+  ("variable 'e' declared but never used") by changing `catch (Exception e)` to `catch (Exception)` in
+  `TryCalculateAppSignatureKey` and `TryCalculateBrowserExamKey` (the fork had commented out the logging
+  that consumed the exception). No behavior change.
+
+## 7. Identity rename: original patch author identity -> "rexnjordy"
+
+A full case-insensitive source search found every occurrence of the original patch author's identity
+(19 matches in 6 files). All of them were renamed to **"rexnjordy"**:
+
+- `SafeExamBrowser.Runtime\App.cs`: first-opening dialog text/title and the registry key path, now
+  `Software\rexnjordy\SEBPatch`. **Behavior note:** the `FirstOpeningDialogShown` flag is checked under the
+  new key, so the one-time info dialog is shown again once after updating.
+- `SafeExamBrowser.Configuration\Integrity\IntegrityModule.cs`: the browser exam key override file is now
+  read from `Documents\rexnjordy\SEBPatch\bek.txt`. **Behavior note:** if you were using a `bek.txt` under
+  the old path, move it to the new location.
+- `patch-seb\Form1.cs` and `patch-seb\OfflinePatcher.cs`: "About" dialogs.
+- `patch-seb\Properties\AssemblyInfo.cs`: `AssemblyCompany` / `AssemblyCopyright`.
+- `README.md`: display name and all URLs (CI badge, release/wiki links, Bugzilla). **Note:** these URLs
+  pointed to the original author's own servers (`*.freeddns.org`, `vercel.app`); after the mechanical
+  rename they will not resolve until you host your own equivalents or remove the links.
+- `FORK-NOTES.md`: this documentation.
+
+After the rename, all projects (Runtime + Client for x64/x86) and the patcher were rebuilt, and the patcher
+payload refreshed (see section 8). Verification results:
+
+- Case-insensitive source search for "vichingo" outside `bin`/`obj`/`packages`: **0 matches**.
+- All 12 embedded patcher payload resources hash-match (SHA-256) the refreshed payload files.
+- Binary scan of **359** built exe/dll files (x64 + x86 output, the patcher itself) plus **110** CEF
+  locale `.pak` files for "vichingo" in ASCII and UTF-16 (case-insensitive): **0 matches**.
+
+## 8. Patcher (`patch-seb`) update
+
+### Payload refresh
+- The patcher does not read `Resources\x64` / `Resources\x86` from disk at runtime. The six files per
+  architecture are embedded at compile time via `ResXFileRef` entries in `Properties\Resources.resx`
+  (`SafeExamBrowser*` = x64, `SafeExamBrowser1*` = x86) and written into the SEB install directory by
+  `Form1.PatchThread()` / `OfflinePatcher.PatchThread()` via `File.WriteAllBytes`.
+- Therefore the payload folders were refreshed with the freshly built non-kiosk binaries
+  (from `build-inspection-vs\x64` and `build-inspection-vs\x86`): `SafeExamBrowser.exe`,
+  `SafeExamBrowser.Client.exe`, `SafeExamBrowser.Configuration.dll`, `SafeExamBrowser.Monitoring.dll`,
+  `SafeExamBrowser.UserInterface.Desktop.dll`, `SafeExamBrowser.UserInterface.Mobile.dll`.
+  Both architectures were updated (the x86 payload would otherwise still contain the old restricted build).
+- Version metadata of the new payload matches the old payload exactly (`SafeExamBrowser.exe`
+  FileVersion/ProductVersion `3.10.1.864`, `SafeExamBrowser.Configuration.dll` `1.0.0.0`), so the patcher's
+  version gate (`Variables.SupportedSEB`) and its "already patched" heuristic
+  (`Configuration.dll ProductVersion == 1.0.0.0`) continue to work unchanged.
+- The six payload assemblies are exactly the ones modified by this fork. The remaining assemblies of an
+  installed SEB 3.10.1.864 stay compatible, because `*.Contracts` changes were documentation-only
+  (identical IL).
+- Note: unlike the original payload, the new assemblies are **not Authenticode-signed**. The forked SEB
+  build does not perform signature verification (the integrity module is absent and its checks were
+  removed), so this does not prevent execution. If SmartScreen warns on first run, that is expected for
+  unsigned binaries.
+
+### Retarget v4.5 -> v4.8
+- `patch-seb.csproj` was retargeted from `.NETFramework v4.5` to `v4.8` and `App.config`
+  (`supportedRuntime` SKU) updated accordingly. The build machine only contains empty leftover folders for
+  the v4.5/v4.5.1 targeting packs, so MSBuild failed with MSB3644. The application uses only base class
+  library APIs that exist since 4.5, and .NET Framework 4.8 is inbox on all supported Windows versions,
+  so the retarget has no functional impact.
+- Rebuild command: `MSBuild.exe patch-seb\patch-seb.csproj /p:Configuration=Release /p:Platform=AnyCPU`
+  -> `patch-seb\bin\Release\patch-seb.exe` (0 errors, 0 warnings).
+- Verification: all twelve embedded resources (`SafeExamBrowser*` and `SafeExamBrowser1*`) were
+  hash-compared (SHA-256) against the source files in `Resources\x64` / `Resources\x86` - all match.
