@@ -361,3 +361,29 @@ payload refreshed (see section 8). Verification results:
   spawn rejected by UAC ("canceled by the user"); under a real elevated patcher (the normal case,
   `requireAdministrator`) the child inherits elevation and no extra prompt appears. If no watcher
   could be spawned, keep the patcher window open until you are ready to unplug.
+
+## 13. Legacy SEB version support (skidded payload sets)
+- SEBPatch (vichingo455) shipped a patch per SEB version; the latest of each was extracted from the
+  release patchers and published as cloud payload sets on this repo's `main` branch under
+  `patch-seb/versions/<SEBVersion>/Resources/{x64,x86}` + a per-version `manifest.json`:
+  - `3.8.0.742` (from SEBPatch v1.4.1): 7 files per arch (incl. `WindowsApi.dll`,
+    `UserInterface.Shared.dll`, no `Mobile`)
+  - `3.9.0.787` (from SEBPatch v1.6.0.1): 6 files per arch
+  - `3.10.0.826` (from SEBPatch v1.8): 6 files per arch
+  Plus the previously rebuilt sets for `3.10.1.864` (branch `3.10.1`) and `3.10.2.920` (`main`).
+  Directory layout mode is resolved by `Variables.ResolveSource`; unknown versions are refused
+  before anything is written. Verified live via `--deploy --version <v>` for all three legacy sets
+  (6/6/7 files SHA-verified from GitHub).
+- **Identity caveat:** the legacy payload sets come from the original author's pre-fork builds, so
+  their binaries still contain the original-author branding ("Vichingo455"). Everything on
+  `3.10.1.864` and newer is fork-built (rebranded, 0 identity hits). If a legacy machine must stay
+  unnoticed inside the rebrand, a fresh forked build for that version is the only clean fix.
+- Tested end-to-end on a real machine with a real USB drive (elevated patcher): portable mode
+  backed up the current installation to the stick, applied the latest `main` payloads, the hidden
+  watcher restored all 7 files byte-identically after the drive's backup directory disappeared,
+  then exited. Note the `E:\sebpatch_backup` folder must remain reachable; losing only the folder
+  (renaming it works too) is enough to trigger the restore because the watcher has the bytes in
+  RAM.
+- `.gitignore` note: the repo's build-output ignores (`x64/`, `x86/`) also match the per-version
+  payload folders, so committing them requires `git add -f patch-seb/versions` (or adding a
+  negation rule) - keep that in mind for future versions.
