@@ -1,0 +1,58 @@
+{
+    "supportedSEB":  "3.10.0.826",
+    "payloadVersion":  "3.10.0.826",
+    "files":  {
+                  "x64":  {
+                              "SafeExamBrowser.Client.exe":  {
+                                                                 "sha256":  "3ff4e5e4fd2b36a9dc6fe1d3138859bc100544a306fc606197fca94a66ca5409",
+                                                                 "size":  839912
+                                                             },
+                              "SafeExamBrowser.Configuration.dll":  {
+                                                                        "sha256":  "e48e9839ebeaa8b862ee0016e54caf640159355368450492d845eb430420cbc9",
+                                                                        "size":  118504
+                                                                    },
+                              "SafeExamBrowser.exe":  {
+                                                          "sha256":  "d379d8ef8707d5829c7287e02447e487887baeceb5d1314a1b854232fddb6496",
+                                                          "size":  832232
+                                                      },
+                              "SafeExamBrowser.Monitoring.dll":  {
+                                                                     "sha256":  "82f0f2ea34c9f6ff6e643072d048fc8f5d5b62bc136d37ab5c476726c1e52fc6",
+                                                                     "size":  56552
+                                                                 },
+                              "SafeExamBrowser.UserInterface.Desktop.dll":  {
+                                                                                "sha256":  "443b261f8366b5fbb0f066f75fac000bb27c3e3f24d54dee71d9f3f223ec0771",
+                                                                                "size":  827624
+                                                                            },
+                              "SafeExamBrowser.UserInterface.Mobile.dll":  {
+                                                                               "sha256":  "57ec3a3ca60d67c0a76fff2d6abaa7f8b004db064f7df9a2e74951ad25b33f10",
+                                                                               "size":  830184
+                                                                           }
+                          },
+                  "x86":  {
+                              "SafeExamBrowser.Client.exe":  {
+                                                                 "sha256":  "8821ef209cef711aab3e51b29824431bcc3e21ae3e0e8b3f5c2e3e36e6776363",
+                                                                 "size":  840424
+                                                             },
+                              "SafeExamBrowser.Configuration.dll":  {
+                                                                        "sha256":  "a92ce8f1d4eb8419cc2b7e4d0712e0c2db6eee3d59347803d6da0a2383d97cd1",
+                                                                        "size":  119016
+                                                                    },
+                              "SafeExamBrowser.exe":  {
+                                                          "sha256":  "c8d6d0f61cb9c138a324130c9b57674acc40e12b90ebc60547aead130bc604bc",
+                                                          "size":  832232
+                                                      },
+                              "SafeExamBrowser.Monitoring.dll":  {
+                                                                     "sha256":  "62bf629daab6eb4f8cefb560d3915fdef2b239357c62c7584f5a8440f692c53a",
+                                                                     "size":  57064
+                                                                 },
+                              "SafeExamBrowser.UserInterface.Desktop.dll":  {
+                                                                                "sha256":  "a93d4cef3c694b43ecd9461fb77d7e1cf73625fd1ff79691f63570b2b9310560",
+                                                                                "size":  828136
+                                                                            },
+                              "SafeExamBrowser.UserInterface.Mobile.dll":  {
+                                                                               "sha256":  "84f3ac8e4c7cc5bab00941d9d2f52a9b8ef471a33f7eb191cbc26db37b995622",
+                                                                               "size":  830696
+                                                                           }
+                          }
+              }
+}
