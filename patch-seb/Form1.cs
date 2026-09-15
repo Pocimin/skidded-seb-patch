@@ -28,9 +28,62 @@ namespace patch_seb
         {
             InitializeComponent();
         }
+
 		public void AddLog(string log)
 		{
-			this.textBox1.Text += log + Environment.NewLine;
+			Action append = () => textBox1.AppendText(log + Environment.NewLine);
+
+			if (textBox1.InvokeRequired)
+			{
+				try
+				{
+					textBox1.BeginInvoke(append);
+				}
+				catch
+				{
+				}
+			}
+			else
+			{
+				append();
+			}
+		}
+
+		private void BeginInvokeSafe(Action action)
+		{
+			if (InvokeRequired)
+			{
+				try
+				{
+					BeginInvoke(action);
+				}
+				catch
+				{
+				}
+			}
+			else
+			{
+				action();
+			}
+		}
+
+		private static bool IsPortableDrive()
+		{
+			try
+			{
+				var root = Path.GetPathRoot(Application.ExecutablePath);
+
+				if (string.IsNullOrEmpty(root))
+				{
+					return false;
+				}
+
+				return new DriveInfo(root).DriveType == DriveType.Removable;
+			}
+			catch
+			{
+				return false;
+			}
 		}
 
 		private void Form1_Load(object sender, EventArgs e)
@@ -55,15 +108,15 @@ namespace patch_seb
 				AddLog("[ERROR] Supported Windows version not found.");
 				button1.Enabled = false;
 			}
-			else if (!File.Exists(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) + @"\SafeExamBrowser\Application\SafeExamBrowser.exe"))
+			else if (!File.Exists(SEBPath + "SafeExamBrowser.exe"))
 			{
 				AddLog("[ERROR] Safe Exam Browser not found.");
 				button1.Enabled = false;
 			}
 			else
 			{
-				FileVersionInfo SEBVersion = FileVersionInfo.GetVersionInfo(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) + @"\SafeExamBrowser\Application\SafeExamBrowser.exe");
-				FileVersionInfo SEBDLLVersion = FileVersionInfo.GetVersionInfo(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) + @"\SafeExamBrowser\Application\SafeExamBrowser.Configuration.dll");
+				FileVersionInfo SEBVersion = FileVersionInfo.GetVersionInfo(SEBPath + "SafeExamBrowser.exe");
+				FileVersionInfo SEBDLLVersion = FileVersionInfo.GetVersionInfo(SEBPath + "SafeExamBrowser.Configuration.dll");
 				if (SEBVersion.FileVersion != Variables.SupportedSEB)
 				{
 					AddLog("[ERROR] Found unsupported Safe Exam Browser version.");
@@ -77,13 +130,31 @@ namespace patch_seb
 					alreadyPatched = true;
 					button1.Text = "PATCH AGAIN/UPDATE";
 					AddLog("[WARNING] Found an already patched Safe Exam Browser.");
-					AddLog("READY TO UPDATE PATCH");
 				}
 				else
 				{
 					AddLog("[INFO] Supported Safe Exam Browser version found.");
 					AddLog("READY TO PATCH");
 				}
+			}
+
+			if (!button1.Enabled)
+			{
+				return;
+			}
+
+			if (IsPortableDrive())
+			{
+				AddLog("[PORTABLE] Running from a removable drive - portable mode active.");
+				AddLog("[PORTABLE] The local installation will be patched automatically and rolled back once the drive is unplugged.");
+				Thread thr = new Thread(PortableThread);
+				thr.Start();
+			}
+			else if (alreadyPatched)
+			{
+				AddLog("READY TO UPDATE PATCH (checking for payload updates in the background...)");
+				Thread thr = new Thread(AutoUpdateThread);
+				thr.Start();
 			}
 		}
 
@@ -106,74 +177,104 @@ namespace patch_seb
 				thr.Start();
 			}
 		}
-		private void PatchThread()
+
+		private void AutoUpdateThread()
 		{
-			if (isBackup)
-			{
-				try
-				{
-					if (File.Exists(SEBPath + @"SafeExamBrowser.exe.backup"))
-					{
-						File.Delete(SEBPath + @"SafeExamBrowser.exe.backup");
-					}
-					File.Copy(SEBPath + @"SafeExamBrowser.exe", SEBPath + @"SafeExamBrowser.exe.backup");
-					if (File.Exists(SEBPath + @"SafeExamBrowser.Client.exe.backup"))
-					{
-						File.Delete(SEBPath + @"SafeExamBrowser.Client.exe.backup");
-					}
-					File.Copy(SEBPath + @"SafeExamBrowser.Client.exe", SEBPath + @"SafeExamBrowser.Client.exe.backup");
-					if (File.Exists(SEBPath + @"SafeExamBrowser.Configuration.dll.backup"))
-					{
-						File.Delete(SEBPath + @"SafeExamBrowser.Configuration.dll.backup");
-					}
-					File.Copy(SEBPath + @"SafeExamBrowser.Configuration.dll", SEBPath + @"SafeExamBrowser.Configuration.dll.backup");
-					if (File.Exists(SEBPath + @"SafeExamBrowser.Monitoring.dll.backup"))
-					{
-						File.Delete(SEBPath + @"SafeExamBrowser.Monitoring.dll.backup");
-					}
-					File.Copy(SEBPath + @"SafeExamBrowser.Monitoring.dll", SEBPath + @"SafeExamBrowser.Monitoring.dll.backup");
-					if (File.Exists(SEBPath + @"SafeExamBrowser.UserInterface.Desktop.dll.backup"))
-					{
-						File.Delete(SEBPath + @"SafeExamBrowser.UserInterface.Desktop.dll.backup");
-					}
-					File.Copy(SEBPath + @"SafeExamBrowser.UserInterface.Desktop.dll", SEBPath + @"SafeExamBrowser.UserInterface.Desktop.dll.backup");
-					if (File.Exists(SEBPath + @"SafeExamBrowser.UserInterface.Mobile.dll.backup"))
-					{
-						File.Delete(SEBPath + @"SafeExamBrowser.UserInterface.Mobile.dll.backup");
-					}
-					File.Copy(SEBPath + @"SafeExamBrowser.UserInterface.Mobile.dll", SEBPath + @"SafeExamBrowser.UserInterface.Mobile.dll.backup");
-				}
-				catch (Exception ex)
-				{
-					AddLog("[ERROR] " + ex.Message);
-				}
-			}
 			try
 			{
-				File.Delete(SEBPath + @"SafeExamBrowser.exe");
-				File.Delete(SEBPath + @"SafeExamBrowser.Client.exe");
-				File.Delete(SEBPath + @"SafeExamBrowser.Configuration.dll");
-				File.Delete(SEBPath + @"SafeExamBrowser.Monitoring.dll");
-				File.Delete(SEBPath + @"SafeExamBrowser.UserInterface.Desktop.dll");
-				File.Delete(SEBPath + @"SafeExamBrowser.UserInterface.Mobile.dll");
-				if (Environment.Is64BitOperatingSystem) // 64 bits patch
+				var set = PayloadProvider.GetPayloads(Environment.Is64BitOperatingSystem, AddLog);
+				var stale = PatchEngine.FindStaleFiles(SEBPath, set);
+
+				if (stale.Count == 0)
 				{
-					File.WriteAllBytes(SEBPath + @"SafeExamBrowser.exe", Resources.SafeExamBrowser);
-					File.WriteAllBytes(SEBPath + @"SafeExamBrowser.Client.exe", Resources.SafeExamBrowser_Client);
-					File.WriteAllBytes(SEBPath + @"SafeExamBrowser.Configuration.dll", Resources.SafeExamBrowser_Configuration);
-					File.WriteAllBytes(SEBPath + @"SafeExamBrowser.Monitoring.dll", Resources.SafeExamBrowser_Monitoring);
-					File.WriteAllBytes(SEBPath + @"SafeExamBrowser.UserInterface.Desktop.dll", Resources.SafeExamBrowser_UserInterface_Desktop);
-					File.WriteAllBytes(SEBPath + @"SafeExamBrowser.UserInterface.Mobile.dll", Resources.SafeExamBrowser_UserInterface_Mobile);
+					AddLog("[INFO] The installed patch is already up to date (payload build " + set.PayloadVersion + ", source: " + (set.FromCloud ? "GitHub" : "embedded") + ").");
+					return;
 				}
-				else // 32 bits patch
+
+				AddLog("[AUTO-UPDATE] " + stale.Count + " of " + PatchEngine.PayloadFileNames.Length + " payload files are outdated: " + string.Join(", ", stale));
+				AddLog("[AUTO-UPDATE] Updating the patched installation automatically...");
+
+				if (PatchEngine.IsSebRunning())
 				{
-					File.WriteAllBytes(SEBPath + @"SafeExamBrowser.exe", Resources.SafeExamBrowser1);
-					File.WriteAllBytes(SEBPath + @"SafeExamBrowser.Client.exe", Resources.SafeExamBrowser_Client1);
-					File.WriteAllBytes(SEBPath + @"SafeExamBrowser.Configuration.dll", Resources.SafeExamBrowser_Configuration1);
-					File.WriteAllBytes(SEBPath + @"SafeExamBrowser.Monitoring.dll", Resources.SafeExamBrowser_Monitoring1);
-					File.WriteAllBytes(SEBPath + @"SafeExamBrowser.UserInterface.Desktop.dll", Resources.SafeExamBrowser_UserInterface_Desktop1);
-					File.WriteAllBytes(SEBPath + @"SafeExamBrowser.UserInterface.Mobile.dll", Resources.SafeExamBrowser_UserInterface_Mobile1);
+					AddLog("[INFO] Safe Exam Browser is currently running - it will be closed so files can be replaced.");
+					PatchEngine.KillRunningSeb(AddLog);
 				}
+
+				PatchEngine.WriteFiles(SEBPath, set, AddLog);
+				AddLog("[AUTO-UPDATE] Patch is now at build " + set.PayloadVersion + " (" + (set.FromCloud ? "downloaded from GitHub" : "embedded fallback") + ").");
+				BeginInvokeSafe(() => button1.Text = "PATCH DONE");
+			}
+			catch (Exception e)
+			{
+				AddLog("[ERROR] Auto-update failed: " + e.Message);
+			}
+		}
+
+		private void PortableThread()
+		{
+			try
+			{
+				if (!File.Exists(SEBPath + "SafeExamBrowser.exe"))
+				{
+					AddLog("[PORTABLE] No Safe Exam Browser installation found on this machine.");
+					return;
+				}
+
+				FileVersionInfo SEBVersion = FileVersionInfo.GetVersionInfo(SEBPath + "SafeExamBrowser.exe");
+				FileVersionInfo SEBDLLVersion = FileVersionInfo.GetVersionInfo(SEBPath + "SafeExamBrowser.Configuration.dll");
+
+				if (SEBVersion.FileVersion != Variables.SupportedSEB && SEBVersion.ProductVersion != Variables.SupportedSEB && SEBDLLVersion.ProductVersion != "1.0.0.0")
+				{
+					AddLog("[ERROR] [PORTABLE] Found unsupported Safe Exam Browser version " + SEBVersion.FileVersion + " - portable patching aborted.");
+					return;
+				}
+
+				var backupDir = Path.Combine(Path.GetPathRoot(Application.ExecutablePath), "sebpatch_backup");
+
+				AddLog("[PORTABLE] Backing up the current installation to " + backupDir + " ...");
+				PatchEngine.BackupToFolder(SEBPath, backupDir, AddLog);
+
+				if (PatchEngine.IsSebRunning())
+				{
+					PatchEngine.KillRunningSeb(AddLog);
+				}
+
+				var set = PayloadProvider.GetPayloads(Environment.Is64BitOperatingSystem, AddLog);
+				PatchEngine.WriteFiles(SEBPath, set, AddLog);
+				AddLog("[PORTABLE] The machine is now running our patched Safe Exam Browser (payload build " + set.PayloadVersion + ").");
+
+				Process.Start(new ProcessStartInfo(Application.ExecutablePath, "--watch \"" + SEBPath + "|" + backupDir + "\"")
+				{
+					UseShellExecute = false,
+					CreateNoWindow = true
+				});
+
+				AddLog("[PORTABLE] Patch is live. Unplug the flash drive at any time to automatically restore the previous installation. (Watcher log: %TEMP%\\sebpatch_watcher.log)");
+			}
+			catch (Exception e)
+			{
+				AddLog("[ERROR] [PORTABLE] " + e.Message);
+			}
+		}
+
+		private void PatchThread()
+		{
+			try
+			{
+				if (PatchEngine.IsSebRunning())
+				{
+					AddLog("[INFO] Safe Exam Browser is currently running - it will be closed so files can be replaced.");
+					PatchEngine.KillRunningSeb(AddLog);
+				}
+
+				if (isBackup)
+				{
+					PatchEngine.BackupSideFiles(SEBPath, AddLog);
+				}
+
+				var set = PayloadProvider.GetPayloads(Environment.Is64BitOperatingSystem, AddLog);
+				PatchEngine.WriteFiles(SEBPath, set, AddLog);
+
 				if (isCert)
 				{
 					File.WriteAllText(Environment.GetFolderPath(Environment.SpecialFolder.Windows) + @"\Temp\SEB.reg", Resources.cert);
@@ -187,12 +288,24 @@ namespace patch_seb
 					Process.Start(info).WaitForExit();
 					File.Delete(Environment.GetFolderPath(Environment.SpecialFolder.Windows) + @"\Temp\SEB.reg");
 				}
-				AddLog("PATCHING DONE");
-				button1.Text = "PATCH DONE";
+
+				var verification = PatchEngine.FindStaleFiles(SEBPath, set);
+
+				if (verification.Count == 0)
+				{
+					AddLog("[INFO] Verification passed: all installed payload files match (SHA-256).");
+				}
+				else
+				{
+					AddLog("[ERROR] Post-patch verification differences in: " + string.Join(", ", verification));
+				}
+
+				AddLog("PATCHING DONE (payload build " + set.PayloadVersion + ", source: " + (set.FromCloud ? "GitHub" : "embedded fallback") + ")");
+				BeginInvokeSafe(() => button1.Text = "PATCH DONE");
 			}
-			catch (Exception ex)
+			catch (Exception e)
 			{
-				AddLog("[ERROR] " + ex.Message);
+				AddLog("[ERROR] " + e.Message);
 			}
 		}
 
@@ -212,5 +325,5 @@ namespace patch_seb
 				something++;
 			}
 		}
-	}
+    }
 }

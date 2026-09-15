@@ -250,20 +250,41 @@ namespace SafeExamBrowser.Browser
 		{
 			if (settings.DeleteCacheOnShutdown && settings.DeleteCookiesOnShutdown)
 			{
-				try
+				var deleted = TryDeleteDirectoryRepeatedly(appConfig.BrowserCachePath, "browser cache");
+
+				if (deleted)
 				{
-					Directory.Delete(appConfig.BrowserCachePath, true);
 					logger.Info("Deleted browser cache.");
 				}
-				catch (Exception e)
+				else
 				{
-					logger.Error("Failed to delete browser cache!", e);
+					logger.Warn("Failed to delete the browser cache - leftover files may be present on the disk.");
 				}
 			}
 			else
 			{
 				logger.Info("Retained browser cache.");
 			}
+		}
+
+		private bool TryDeleteDirectoryRepeatedly(string path, string description)
+		{
+			for (var attempt = 1; attempt <= 10; attempt++)
+			{
+				try
+				{
+					Directory.Delete(path, true);
+
+					return true;
+				}
+				catch (Exception e)
+				{
+					logger.Debug($"Attempt {attempt} to delete the {description} failed: {e.Message}");
+					System.Threading.Thread.Sleep(500);
+				}
+			}
+
+			return false;
 		}
 
 		private void FinalizeCookies()
@@ -278,14 +299,15 @@ namespace SafeExamBrowser.Browser
 		{
 			if (settings.UseTemporaryDownAndUploadDirectory)
 			{
-				try
+				var deleted = TryDeleteDirectoryRepeatedly(settings.DownAndUploadDirectory, "temporary down- and upload directory");
+
+				if (deleted)
 				{
-					Directory.Delete(settings.DownAndUploadDirectory, true);
 					logger.Info("Deleted temporary down- and upload directory.");
 				}
-				catch (Exception e)
+				else
 				{
-					logger.Error("Failed to delete temporary down- and upload directory!", e);
+					logger.Warn("Failed to delete the temporary down- and upload directory - leftover files may be present on the disk.");
 				}
 			}
 		}

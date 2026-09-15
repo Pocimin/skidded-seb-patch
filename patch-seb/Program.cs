@@ -1,5 +1,7 @@
 ﻿using System;
 using System.IO;
+using System.Linq;
+using System.Net;
 using System.Windows.Forms;
 
 namespace patch_seb
@@ -14,6 +16,22 @@ namespace patch_seb
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+			try
+			{
+				ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+			}
+			catch
+			{
+			}
+			if (args.Length > 0)
+			{
+				var exit = CommandLineRunner.Run(args);
+
+				if (exit >= 0)
+				{
+					Environment.Exit(exit);
+				}
+			}
 			// Warn the user if running a debug/beta build
 #if DEBUG
 			var dialog = MessageBox.Show("You're about to run a Debug/Beta build. These builds are NOT production ready, and you should be using them only for testing.\n\nARE YOU SURE TO CONTINUE, KNOWING THE AUTHOR WILL PROVIDE NO SUPPORT FOR YOU?","Safe Exam Browser Patcher",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2);

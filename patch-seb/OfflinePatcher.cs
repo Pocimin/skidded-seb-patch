@@ -30,7 +30,22 @@ namespace patch_seb
 		}
 		public void AddLog(string log)
 		{
-			this.textBox1.Text += log + Environment.NewLine;
+			Action append = () => textBox1.AppendText(log + Environment.NewLine);
+
+			if (textBox1.InvokeRequired)
+			{
+				try
+				{
+					textBox1.BeginInvoke(append);
+				}
+				catch
+				{
+				}
+			}
+			else
+			{
+				append();
+			}
 		}
 
 		private void button1_Click(object sender, EventArgs e)
@@ -186,51 +201,14 @@ namespace patch_seb
 			}
 			try
 			{
-				File.Delete(SEBPath + @"SafeExamBrowser.exe");
-				File.Delete(SEBPath + @"SafeExamBrowser.Client.exe");
-				File.Delete(SEBPath + @"SafeExamBrowser.Configuration.dll");
-				File.Delete(SEBPath + @"SafeExamBrowser.Monitoring.dll");
-				File.Delete(SEBPath + @"SafeExamBrowser.UserInterface.Desktop.dll");
-				File.Delete(SEBPath + @"SafeExamBrowser.UserInterface.Mobile.dll");
-				if (autodetect.Checked) // Autodetect
+				if (PatchEngine.IsSebRunning())
 				{
-					if (is64bits) // 64 bits patch
-					{
-						File.WriteAllBytes(SEBPath + @"SafeExamBrowser.exe", Resources.SafeExamBrowser);
-						File.WriteAllBytes(SEBPath + @"SafeExamBrowser.Client.exe", Resources.SafeExamBrowser_Client);
-						File.WriteAllBytes(SEBPath + @"SafeExamBrowser.Configuration.dll", Resources.SafeExamBrowser_Configuration);
-						File.WriteAllBytes(SEBPath + @"SafeExamBrowser.Monitoring.dll", Resources.SafeExamBrowser_Monitoring);
-						File.WriteAllBytes(SEBPath + @"SafeExamBrowser.UserInterface.Desktop.dll", Resources.SafeExamBrowser_UserInterface_Desktop);
-						File.WriteAllBytes(SEBPath + @"SafeExamBrowser.UserInterface.Mobile.dll", Resources.SafeExamBrowser_UserInterface_Mobile);
-					}
-					else // 32 bits patch
-					{
-						File.WriteAllBytes(SEBPath + @"SafeExamBrowser.exe", Resources.SafeExamBrowser1);
-						File.WriteAllBytes(SEBPath + @"SafeExamBrowser.Client.exe", Resources.SafeExamBrowser_Client1);
-						File.WriteAllBytes(SEBPath + @"SafeExamBrowser.Configuration.dll", Resources.SafeExamBrowser_Configuration1);
-						File.WriteAllBytes(SEBPath + @"SafeExamBrowser.Monitoring.dll", Resources.SafeExamBrowser_Monitoring1);
-						File.WriteAllBytes(SEBPath + @"SafeExamBrowser.UserInterface.Desktop.dll", Resources.SafeExamBrowser_UserInterface_Desktop1);
-						File.WriteAllBytes(SEBPath + @"SafeExamBrowser.UserInterface.Mobile.dll", Resources.SafeExamBrowser_UserInterface_Mobile1);
-					}
+					AddLog("[INFO] Safe Exam Browser is currently running - it will be closed so files can be replaced.");
+					PatchEngine.KillRunningSeb(AddLog);
 				}
-				else if (x64.Checked) // 64 bits patch
-				{
-					File.WriteAllBytes(SEBPath + @"SafeExamBrowser.exe", Resources.SafeExamBrowser);
-					File.WriteAllBytes(SEBPath + @"SafeExamBrowser.Client.exe", Resources.SafeExamBrowser_Client);
-					File.WriteAllBytes(SEBPath + @"SafeExamBrowser.Configuration.dll", Resources.SafeExamBrowser_Configuration);
-					File.WriteAllBytes(SEBPath + @"SafeExamBrowser.Monitoring.dll", Resources.SafeExamBrowser_Monitoring);
-					File.WriteAllBytes(SEBPath + @"SafeExamBrowser.UserInterface.Desktop.dll", Resources.SafeExamBrowser_UserInterface_Desktop);
-					File.WriteAllBytes(SEBPath + @"SafeExamBrowser.UserInterface.Mobile.dll", Resources.SafeExamBrowser_UserInterface_Mobile);
-				}
-				else // 32 bits patch
-				{
-					File.WriteAllBytes(SEBPath + @"SafeExamBrowser.exe", Resources.SafeExamBrowser1);
-					File.WriteAllBytes(SEBPath + @"SafeExamBrowser.Client.exe", Resources.SafeExamBrowser_Client1);
-					File.WriteAllBytes(SEBPath + @"SafeExamBrowser.Configuration.dll", Resources.SafeExamBrowser_Configuration1);
-					File.WriteAllBytes(SEBPath + @"SafeExamBrowser.Monitoring.dll", Resources.SafeExamBrowser_Monitoring1);
-					File.WriteAllBytes(SEBPath + @"SafeExamBrowser.UserInterface.Desktop.dll", Resources.SafeExamBrowser_UserInterface_Desktop1);
-					File.WriteAllBytes(SEBPath + @"SafeExamBrowser.UserInterface.Mobile.dll", Resources.SafeExamBrowser_UserInterface_Mobile1);
-				}
+
+				var set = PayloadProvider.GetPayloads(is64bits, AddLog);
+				PatchEngine.WriteFiles(SEBPath, set, AddLog);
 				if (isCert)
 				{
 					// Load offline registry
@@ -263,7 +241,18 @@ namespace patch_seb
 					};
 					Process.Start(unload).WaitForExit();
 				}
-				AddLog($"PATCHING DONE ON {installation}.");
+				var verification = PatchEngine.FindStaleFiles(SEBPath, set);
+
+				if (verification.Count == 0)
+				{
+					AddLog("[INFO] Verification passed: all installed payload files match (SHA-256).");
+				}
+				else
+				{
+					AddLog("[ERROR] Post-patch verification differences in: " + string.Join(", ", verification));
+				}
+
+				AddLog($"PATCHING DONE ON {installation}. (payload build {set.PayloadVersion}, source: {(set.FromCloud ? "GitHub" : "embedded fallback")})");
 				button2.Text = "PATCH DONE";
 			}
 			catch (Exception ex)

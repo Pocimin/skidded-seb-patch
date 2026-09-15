@@ -8,7 +8,9 @@
 
 using System;
 using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Threading;
 using SafeExamBrowser.Browser.Contracts.Events;
 using SafeExamBrowser.I18n.Contracts;
 using SafeExamBrowser.Logging.Contracts;
@@ -142,8 +144,44 @@ namespace SafeExamBrowser.UserInterface.Desktop.Windows
 		private void InitializeTaskbar()
 		{
 			Closing += Taskbar_Closing;
-			Loaded += (o, args) => InitializeBounds();
+			Loaded += (o, args) =>
+			{
+				InitializeBounds();
+				KeepOnTop();
+			};
 			QuitButton.Clicked += QuitButton_Clicked;
+			Topmost = true;
+			KeepOnTop();
+			var keepOnTopTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+			keepOnTopTimer.Tick += (o, args) => KeepOnTop();
+			keepOnTopTimer.Start();
+		}
+
+		[DllImport("user32.dll", SetLastError = true)]
+		private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+		private static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+		private const uint SWP_NOSIZE = 0x0001;
+		private const uint SWP_NOMOVE = 0x0002;
+		private const uint SWP_NOACTIVATE = 0x0010;
+		private const uint SWP_NOOWNERZORDER = 0x0200;
+
+		private void KeepOnTop()
+		{
+			try
+			{
+				var handle = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+
+				if (handle != IntPtr.Zero)
+				{
+					SetWindowPos(handle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+					Topmost = true;
+				}
+			}
+			catch (Exception e)
+			{
+				logger.Warn("Failed to re-assert always-on-top for the taskbar: " + e.Message);
+			}
 		}
 
 		public void InitializeText(IText text)

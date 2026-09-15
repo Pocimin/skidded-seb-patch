@@ -294,3 +294,45 @@ payload refreshed (see section 8). Verification results:
   for 30+ s with zero WER/.NET error events. Non-kiosk behaviours intact (remote session/VM "not
   detected", kiosk mode disabled). Payloads re-embedded into patch-seb, 12/12 hash-verified,
   identity re-scan 0 hits.
+
+## 11. Cloud-powered patcher (download, auto-update, USB portable mode, stability)
+- SEB taskbar is now always on top: `Windows\Taskbar.xaml.cs` sets `Topmost = true` on creation and
+  re-asserts `SetWindowPos(HWND_TOPMOST)` every 2 seconds (and on `Loaded`), so no other window
+  (including the real Windows taskbar group) permanently covers it.
+- Stable shutdown: `BrowserApplication.FinalizeCache()` / `FinalizeDownAndUploadDirectory()` now retry
+  directory deletion up to 10x at 500 ms intervals and downgrade the failure to a WARN. Previously,
+  any abrupt exit (or a shutdown racing the still-alive CEF subprocesses) logged an ERROR because
+  `first_party_sets.db` was locked. As a consequence, `SafeExamBrowser.Browser.dll` is now fork-
+  modified and shipped as a 7th payload file (both architectures; 14 embedded payload resources).
+- Patcher engine (`patch-seb\PatchEngine.cs`):
+  - Stopping SEB before writing payloads (was: File.Delete failed while SEB was running - a frequent
+    "bug"), killing `SafeExamBrowser`, `SafeExamBrowser.Client` and `SafeExamBrowser.Browser`.
+  - SHA-256 verification of every payload file after download AND after writing (with up to 5 retries
+    per file for locked directories).
+  - Thread-safe `AddLog` in both patcher forms (previously raw TextBox access from worker threads).
+- Cloud payloads: the patcher no longer relies solely on its embedded payloads.
+  `PayloadProvider` downloads `patch-seb/manifest.json` (supportedSEB/payloadVersion + sha256 + size
+  per file per arch) from
+  `https://raw.githubusercontent.com/Pocimin/skidded-seb-patch/main/patch-seb/manifest.json`,
+  then each payload file, verifying SHA-256 against the manifest. If GitHub is unreachable or a hash
+  mismatches, it falls back to the embedded payloads (offline USB use). `gen-manifest.ps1`
+  regenerates the manifest whenever the payloads change.
+- Auto-update: on startup, if the installed SEB is already patched, the patcher compares the hashes of
+  all 7 installed payload files against the payload set and silently updates outdated files in the
+  background (closing a running SEB first); if everything matches it logs "already up to date".
+- USB portable mode (`Form1`): a flash drive must contain `patch-seb.exe`. Windows will not
+  auto-execute it (no autorun since Win7), so one double-click is required. Portable mode then:
+  1. backs up the current SEB files to `\<USB>\sebpatch_backup\` (with `state.json`),
+  2. kills running SEB processes, writes the payloads (cloud-first),
+  3. spawns `patch-seb.exe --watch "<install>|<backup>"` (hidden, loads the backups into memory),
+  and when the backup directory becomes unreachable (USB unplugged) the watcher stops SEB processes,
+  restores the original files (60 x 500 ms retries per file) and exits; the log is
+  `%TEMP%\sebpatch_watcher.log`. The GUI can be closed; the watcher spans the process lifetime.
+- Headless CLI (for automation/testing): `--deploy "<installDir>" [--cloud-off] [--backup "<dir>"]`,
+  `--restore "<installDir>|<backupDir>"`, `--watch "<installDir>|<backupDir>"`, exit codes
+  0/2/3/4. Verified headless: stale detection (corrupted Monitoring.dll detected), embedded fallback,
+  restore hash-match and the full unplug-restore cycle (7/7 files).
+- Payload build: 7 payload projects per arch (Runtime, Client, Configuration, Monitoring, Browser,
+  UserInterface.Desktop, UserInterface.Mobile); manifest regenerated; 14/14 embedded resources
+  hash-verified; identity scan (ASCII + UTF-16) over patcher + payloads: 0 hits for original author
+  identity.

@@ -1,0 +1,117 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading;
+
+namespace patch_seb
+{
+	public static class WatchLoop
+	{
+		public static int Run(string installPath, string backupDir)
+		{
+			var logFile = Path.Combine(Path.GetTempPath(), "sebpatch_watcher.log");
+
+			Action<string> log = message =>
+			{
+				try
+				{
+					File.AppendAllText(logFile, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + message + Environment.NewLine);
+				}
+				catch
+				{
+				}
+			};
+
+			log("Watcher started. install=" + installPath + " backup=" + backupDir);
+
+			var backups = new List<PayloadFile>();
+
+			try
+			{
+				foreach (var name in PatchEngine.PayloadFileNames)
+				{
+					var source = Path.Combine(backupDir, name);
+
+					if (!File.Exists(source))
+					{
+						log("[ERROR] Backup is missing '" + name + "' - cannot guarantee a clean restore.");
+
+						return 3;
+					}
+
+					var data = File.ReadAllBytes(source);
+
+					backups.Add(new PayloadFile { Name = name, Data = data, Sha256 = PatchEngine.Sha256(data) });
+				}
+
+				long total = 0;
+
+				foreach (var backup in backups)
+				{
+					total += backup.Data.Length;
+				}
+
+				log("Loaded " + backups.Count + " backup files (" + (total / 1024) + " KB) into memory.");
+			}
+			catch (Exception e)
+			{
+				log("[ERROR] Failed to load backups: " + e.Message);
+
+				return 3;
+			}
+
+			log("Waiting for the removable drive to be unplugged...");
+
+			while (Directory.Exists(backupDir))
+			{
+				Thread.Sleep(1000);
+			}
+
+			log("Backup directory is no longer reachable (drive unplugged). Restoring original files to " + installPath);
+
+			PatchEngine.KillRunningSeb(log);
+
+			var allRestored = true;
+
+			foreach (var backup in backups)
+			{
+				var target = Path.Combine(installPath, backup.Name);
+				var restored = false;
+
+				for (var attempt = 1; attempt <= 60; attempt++)
+				{
+					try
+					{
+						File.WriteAllBytes(target, backup.Data);
+						restored = true;
+
+						break;
+					}
+					catch (Exception e)
+					{
+						if (attempt % 10 == 0)
+						{
+							log("[WARNING] Restore attempt " + attempt + " for " + backup.Name + " failed: " + e.Message);
+						}
+
+						Thread.Sleep(500);
+					}
+				}
+
+				if (!restored)
+				{
+					allRestored = false;
+					log("[ERROR] Could not restore " + backup.Name + " after 60 attempts.");
+				}
+				else
+				{
+					log("[INFO] Restored " + backup.Name + " (" + backup.Data.Length + " bytes).");
+				}
+			}
+
+			log(allRestored ? "Restore complete. The previously installed Safe Exam Browser files are back in place." : "Restore finished with errors.");
+
+			return allRestored ? 0 : 2;
+		}
+	}
+}

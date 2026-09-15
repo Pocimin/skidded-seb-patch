@@ -1,0 +1,170 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+
+namespace patch_seb
+{
+	internal static class CommandLineRunner
+	{
+		public static int Run(string[] args)
+		{
+			if (args[0] == "--watch")
+			{
+				if (args.Length < 2)
+				{
+					return 4;
+				}
+
+				var parts = args[1].Split('|');
+
+				if (parts.Length != 2)
+				{
+					return 4;
+				}
+
+				return WatchLoop.Run(parts[0].Trim(), parts[1].Trim());
+			}
+
+			if (args[0] == "--deploy")
+			{
+				return args.Length < 2 ? 4 : Deploy(args);
+			}
+
+			if (args[0] == "--restore")
+			{
+				if (args.Length < 2)
+				{
+					return 4;
+				}
+
+				var parts = args[1].Split('|');
+
+				return parts.Length == 2 ? Restore(parts[0].Trim(), parts[1].Trim()) : 4;
+			}
+
+			return -1;
+		}
+
+		private static int Deploy(string[] args)
+		{
+			var logFile = LogFileFor("patch-seb_deploy.log");
+
+			Action<string> log = message => Append(logFile, message);
+
+			try
+			{
+				log("Deploy started, arguments: " + string.Join(" ", args));
+
+				var installPath = args[1].Trim();
+				var cloudOff = args.Contains("--cloud-off");
+				var backupDir = ExtractOption(args, "--backup");
+				var is64bit = Environment.Is64BitOperatingSystem;
+				var set = PayloadProvider.GetPayloads(is64bit, log, allowCloud: !cloudOff);
+				var stale = PatchEngine.FindStaleFiles(installPath, set);
+
+				log("Files to update: " + (stale.Count == 0 ? "none (install already matches)" : string.Join(", ", stale)));
+
+				if (backupDir != null)
+				{
+					PatchEngine.BackupToFolder(installPath, backupDir, log);
+				}
+
+				if (PatchEngine.IsSebRunning())
+				{
+					PatchEngine.KillRunningSeb(log);
+				}
+
+				PatchEngine.WriteFiles(installPath, set, log);
+				log("Deploy complete (payload build " + set.PayloadVersion + ", source: " + (set.FromCloud ? "GitHub" : "embedded") + ").");
+
+				return 0;
+			}
+			catch (Exception e)
+			{
+				log("[ERROR] " + e.Message);
+				return 2;
+			}
+		}
+
+		private static int Restore(string installPath, string backupDir)
+		{
+			var logFile = LogFileFor("patch-seb_restore.log");
+
+			Action<string> log = message => Append(logFile, message);
+
+			try
+			{
+				log("Restore started. install=" + installPath + " backup=" + backupDir);
+
+				var backups = new List<PayloadFile>();
+
+				foreach (var name in PatchEngine.PayloadFileNames)
+				{
+					var source = Path.Combine(backupDir, name);
+
+					if (!File.Exists(source))
+					{
+						log("[ERROR] Backup is missing " + name);
+						return 3;
+					}
+
+					var data = File.ReadAllBytes(source);
+
+					backups.Add(new PayloadFile { Name = name, Data = data, Sha256 = PatchEngine.Sha256(data) });
+				}
+
+				var set = new PayloadSet
+				{
+					Arch = Environment.Is64BitOperatingSystem ? "x64" : "x86",
+					PayloadVersion = "restore",
+					FromCloud = false,
+					Files = backups
+				};
+
+				if (PatchEngine.IsSebRunning())
+				{
+					PatchEngine.KillRunningSeb(log);
+				}
+
+				PatchEngine.WriteFiles(installPath, set, log);
+				log("Restore complete.");
+				return 0;
+			}
+			catch (Exception e)
+			{
+				log("[ERROR] " + e.Message);
+				return 2;
+			}
+		}
+
+		private static string ExtractOption(string[] args, string option)
+		{
+			for (var i = 1; i < args.Length - 1; i++)
+			{
+				if (args[i] == option)
+				{
+					return args[i + 1];
+				}
+			}
+
+			return null;
+		}
+
+		private static string LogFileFor(string name)
+		{
+			return Path.Combine(Path.GetTempPath(), name);
+		}
+
+		private static void Append(string logFile, string message)
+		{
+			try
+			{
+				File.AppendAllText(logFile, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + message + Environment.NewLine);
+			}
+			catch
+			{
+			}
+		}
+	}
+}
