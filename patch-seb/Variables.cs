@@ -75,31 +75,14 @@ namespace patch_seb
 			return $"https://raw.githubusercontent.com/{RepoOwner}/{RepoName}/{branch}/{subPath}/Resources/";
 		}
 
-		public static bool IsVersionSupported(string version)
-		{
-			return !string.IsNullOrEmpty(version) && VersionBranches.ContainsKey(version.Trim());
-		}
-
 		public static string BranchFor(string version)
 		{
 			var trimmed = version == null ? null : version.Trim();
+			string branch;
+			string subPath;
+			ResolveSource(trimmed, out branch, out subPath);
 
-			if (IsVersionSupported(trimmed))
-			{
-				return VersionBranches[trimmed];
-			}
-
-			return "main";
-		}
-
-		public static string ManifestUrl(string branch)
-		{
-			return $"https://raw.githubusercontent.com/{RepoOwner}/{RepoName}/{branch}/patch-seb/manifest.json";
-		}
-
-		public static string PayloadUrlBase(string branch)
-		{
-			return $"https://raw.githubusercontent.com/{RepoOwner}/{RepoName}/{branch}/patch-seb/Resources/";
+			return branch;
 		}
 	}
 }
