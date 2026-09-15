@@ -1,3 +1,7 @@
+param(
+	[string]$SupportedSEB = '3.10.2.920'
+)
+
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 
@@ -31,8 +35,8 @@ foreach ($arch in @('x64', 'x86'))
 }
 
 $manifest = [ordered]@{
-	supportedSEB   = '3.10.2.920'
-	payloadVersion = '3.10.2.920'
+	supportedSEB   = $SupportedSEB
+	payloadVersion = $SupportedSEB
 	files          = $sections
 }
 

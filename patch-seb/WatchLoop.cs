@@ -1,12 +1,25 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 
 namespace patch_seb
 {
 	public static class WatchLoop
 	{
+		private static bool IsRestorableName(string name)
+		{
+			var fileName = Path.GetFileName(name).ToLower();
+
+			if (fileName == "state.json" || fileName == "manifest.json" || fileName.EndsWith(".backup"))
+			{
+				return false;
+			}
+
+			return fileName.EndsWith(".dll", StringComparison.Ordinal) || fileName.EndsWith(".exe", StringComparison.Ordinal);
+		}
+
 		public static int Run(string installPath, string backupDir)
 		{
 			var logFile = Path.Combine(Path.GetTempPath(), "sebpatch_watcher.log");
@@ -28,20 +41,23 @@ namespace patch_seb
 
 			try
 			{
-				foreach (var name in PatchEngine.PayloadFileNames)
+				foreach (var path in Directory.GetFiles(backupDir))
 				{
-					var source = Path.Combine(backupDir, name);
-
-					if (!File.Exists(source))
+					if (!IsRestorableName(path))
 					{
-						log("[ERROR] Backup is missing '" + name + "' - cannot guarantee a clean restore.");
-
-						return 3;
+						continue;
 					}
 
-					var data = File.ReadAllBytes(source);
+					var data = File.ReadAllBytes(path);
 
-					backups.Add(new PayloadFile { Name = name, Data = data, Sha256 = PatchEngine.Sha256(data) });
+					backups.Add(new PayloadFile { Name = Path.GetFileName(path), Data = data, Sha256 = PatchEngine.Sha256(data) });
+				}
+
+				if (backups.Count == 0)
+				{
+					log("[ERROR] Backup directory contains no payload files - cannot guarantee a clean restore.");
+
+					return 3;
 				}
 
 				long total = 0;

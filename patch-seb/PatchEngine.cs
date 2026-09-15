@@ -176,14 +176,20 @@ namespace patch_seb
 			}
 		}
 
-		public static void BackupSideFiles(string installPath, Action<string> log)
+		public static void BackupSideFiles(string installPath, PayloadSet set, Action<string> log)
 		{
 			try
 			{
-				foreach (var name in PayloadFileNames)
+				foreach (var file in set.Files)
 				{
-					var source = Path.Combine(installPath, name);
+					var source = Path.Combine(installPath, file.Name);
 					var backup = source + ".backup";
+
+					if (!File.Exists(source))
+					{
+						log("[WARNING] " + file.Name + " is not installed on this target - skipping its side backup.");
+						continue;
+					}
 
 					if (File.Exists(backup))
 					{
@@ -191,8 +197,7 @@ namespace patch_seb
 					}
 
 					File.Copy(source, backup);
-
-					log("[INFO] Backed up " + name + " to " + name + ".backup.");
+					log("[INFO] Backed up " + file.Name + " to " + file.Name + ".backup.");
 				}
 			}
 			catch (Exception e)
@@ -206,7 +211,7 @@ namespace patch_seb
 			return value.Replace("\\", "\\\\").Replace("\"", "\\\"");
 		}
 
-		public static void BackupToFolder(string installPath, string backupDir, Action<string> log)
+		public static void BackupToFolder(string installPath, string backupDir, PayloadSet set, Action<string> log)
 		{
 			try
 			{
@@ -214,14 +219,16 @@ namespace patch_seb
 				var files = new StringBuilder();
 				files.Append("{");
 				files.Append("\"installPath\": \"" + EscapeJson(installPath) + "\", ");
+
 				files.Append("\"arch\": \"" + (Environment.Is64BitOperatingSystem ? "x64" : "x86") + "\", ");
-				files.Append("\"payloadVersion\": \"" + Variables.SupportedSEB + "\", ");
+				files.Append("\"payloadVersion\": \"" + (set != null && !string.IsNullOrEmpty(set.PayloadVersion) ? set.PayloadVersion : Variables.SupportedSEB) + "\", ");
 				files.Append("\"files\": {");
 
 				var first = true;
 
-				foreach (var name in PayloadFileNames)
+				foreach (var file in set.Files)
 				{
+					var name = file.Name;
 					var source = Path.Combine(installPath, name);
 
 					if (!File.Exists(source))

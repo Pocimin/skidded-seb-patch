@@ -17,40 +17,60 @@ namespace patch_seb
 
 	public static class PayloadProvider
 	{
-		private static PayloadSet cachedSet;
+		private static readonly Dictionary<string, PayloadSet> cache = new Dictionary<string, PayloadSet>();
 
-		public static PayloadSet GetPayloads(bool is64bit, Action<string> log, bool allowCloud = true)
+		public static string ResolveVersion(string detectedVersion)
 		{
-			var arch = is64bit ? "x64" : "x86";
+			var trimmed = detectedVersion == null ? null : detectedVersion.Trim();
 
-			if (cachedSet != null && cachedSet.Arch == arch)
+			if (Variables.IsVersionSupported(trimmed))
 			{
-				return cachedSet;
+				return trimmed;
 			}
 
-			var set = allowCloud ? TryDownloadSet(arch, log) : null;
+			return Variables.SupportedSEB;
+		}
+
+		public static PayloadSet GetPayloads(bool is64bit, string detectedVersion, Action<string> log, bool allowCloud = true)
+		{
+			var arch = is64bit ? "x64" : "x86";
+			var version = ResolveVersion(detectedVersion);
+			var key = arch + "|" + version;
+
+			if (cache.ContainsKey(key))
+			{
+				return cache[key];
+			}
+
+			var branch = Variables.BranchFor(version);
+			var set = allowCloud ? TryDownloadSet(arch, branch, version, log) : null;
+
+			if (set == null && version.Equals(Variables.SupportedSEB, StringComparison.OrdinalIgnoreCase))
+			{
+				log("[FALLBACK] Falling back to the payloads embedded in this patcher.");
+				set = CreateEmbeddedSet(arch, is64bit, version, log);
+			}
 
 			if (set == null)
 			{
-				log("[FALLBACK] Falling back to the payloads embedded in this patcher.");
-				set = CreateEmbeddedSet(arch, is64bit, log);
+				log("[ABORT] No payload source is available for SEB " + version + " (no internet and the embedded payloads are only for SEB " + Variables.SupportedSEB + ").");
+				return null;
 			}
 
-			cachedSet = set;
+			cache[key] = set;
 
 			return set;
 		}
 
-		private static PayloadSet TryDownloadSet(string arch, Action<string> log)
+		private static PayloadSet TryDownloadSet(string arch, string branch, string version, Action<string> log)
 		{
 			try
 			{
-				log("[CLOUD] Fetching payload manifest from " + Variables.ManifestUrl + " ...");
+				log("[CLOUD] Fetching payload manifest for SEB " + version + " from branch '" + branch + "' ...");
+				log("[CLOUD] " + Variables.ManifestUrl(branch));
 
 				var client = new WebClient();
-				var manifestBytes = client.DownloadData(Variables.ManifestUrl);
-				var serializer = new JavaScriptSerializer();
-				var manifest = serializer.Deserialize<ManifestData>(Encoding.UTF8.GetString(manifestBytes));
+				var manifest = new JavaScriptSerializer().Deserialize<ManifestData>(Encoding.UTF8.GetString(client.DownloadData(Variables.ManifestUrl(branch))));
 
 				if (manifest == null || manifest.files == null || !manifest.files.ContainsKey(arch))
 				{
@@ -61,43 +81,48 @@ namespace patch_seb
 				var set = new PayloadSet
 				{
 					Arch = arch,
-					PayloadVersion = string.IsNullOrEmpty(manifest.supportedSEB) ? Variables.SupportedSEB : manifest.supportedSEB,
+					PayloadVersion = string.IsNullOrEmpty(manifest.supportedSEB) ? version : manifest.supportedSEB,
 					FromCloud = true
 				};
 
-				foreach (var name in PatchEngine.PayloadFileNames)
+				foreach (var entryName in manifest.files[arch].Keys)
 				{
-					if (!manifest.files[arch].ContainsKey(name))
+					if (!IsPayloadFileName(entryName))
 					{
-						log("[CLOUD] Manifest is missing entry '" + name + "'.");
-						return null;
+						continue;
 					}
 
-					var url = Variables.PayloadUrlBase + arch + "/" + name;
-					log("[CLOUD] Downloading " + name + " ...");
+					var url = Variables.PayloadUrlBase(branch) + arch + "/" + entryName;
+					log("[CLOUD] Downloading " + entryName + " ...");
 
 					var data = client.DownloadData(url);
 
 					if (data == null || data.Length == 0)
 					{
-						log("[CLOUD] " + name + " came back empty.");
+						log("[CLOUD] " + entryName + " came back empty.");
 						return null;
 					}
 
-					var expectSha = GetManifestSha(manifest.files[arch][name]);
+					var expectSha = GetManifestSha(manifest.files[arch][entryName]);
 					var actualSha = PatchEngine.Sha256(data);
 
 					if (!string.IsNullOrEmpty(expectSha) && !string.Equals(expectSha, actualSha, StringComparison.OrdinalIgnoreCase))
 					{
-						log("[CLOUD] " + name + " failed the SHA-256 verification against the manifest.");
+						log("[CLOUD] " + entryName + " failed the SHA-256 verification against the manifest.");
 						return null;
 					}
 
-					set.Files.Add(new PayloadFile { Name = name, Data = data, Sha256 = actualSha });
-					log("[CLOUD] " + name + " OK (" + data.Length + " bytes, SHA-256 verified).");
+					set.Files.Add(new PayloadFile { Name = entryName, Data = data, Sha256 = actualSha });
+					log("[CLOUD] " + entryName + " OK (" + data.Length + " bytes, SHA-256 verified).");
 				}
 
-				log("[CLOUD] Payload set v" + set.PayloadVersion + " (" + arch + ") ready from GitHub.");
+				if (set.Files.Count == 0)
+				{
+					log("[CLOUD] Manifest listed no payload files.");
+					return null;
+				}
+
+				log("[CLOUD] Payload set v" + set.PayloadVersion + " (" + arch + ", " + set.Files.Count + " files) ready from GitHub, branch '" + branch + "'.");
 
 				return set;
 			}
@@ -106,6 +131,16 @@ namespace patch_seb
 				log("[CLOUD] Not available (" + e.Message + "). ");
 				return null;
 			}
+		}
+
+		private static bool IsPayloadFileName(string name)
+		{
+			if (name == null || !name.ToLower().StartsWith("safeexambrowser", StringComparison.Ordinal))
+			{
+				return false;
+			}
+
+			return name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
 		}
 
 		private static string GetManifestSha(Dictionary<string, object> entry)
@@ -118,8 +153,13 @@ namespace patch_seb
 			return null;
 		}
 
-		private static PayloadSet CreateEmbeddedSet(string arch, bool is64bit, Action<string> log)
+		private static PayloadSet CreateEmbeddedSet(string arch, bool is64bit, string version, Action<string> log)
 		{
+			if (!version.Equals(Variables.SupportedSEB, StringComparison.OrdinalIgnoreCase))
+			{
+				return null;
+			}
+
 			var set = new PayloadSet
 			{
 				Arch = arch,
@@ -140,7 +180,7 @@ namespace patch_seb
 				file.Sha256 = PatchEngine.Sha256(file.Data);
 			}
 
-			log("[FALLBACK] Embedded payload set (" + arch + ") ready.");
+			log("[FALLBACK] Embedded payload set (" + arch + ", " + set.Files.Count + " files) ready.");
 
 			return set;
 		}

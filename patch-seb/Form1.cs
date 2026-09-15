@@ -20,6 +20,7 @@ namespace patch_seb
 		public static bool isBackup;
 		public static bool started = false;
 		public static bool alreadyPatched = false;
+		public static string TargetVersion = Variables.SupportedSEB;
 		public static string SEBPath = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) + @"\SafeExamBrowser\Application\";
 		public static int something = 0;
 		public static bool isCert;
@@ -103,6 +104,9 @@ namespace patch_seb
 				AddLog("[INFO] Detected x86 operating system.");
 			}
 
+			bool versionSupported = false;
+			string detectedVersion = "";
+
 			if (Environment.OSVersion.Version.Major != 10)
 			{
 				AddLog("[ERROR] Supported Windows version not found.");
@@ -117,24 +121,49 @@ namespace patch_seb
 			{
 				FileVersionInfo SEBVersion = FileVersionInfo.GetVersionInfo(SEBPath + "SafeExamBrowser.exe");
 				FileVersionInfo SEBDLLVersion = FileVersionInfo.GetVersionInfo(SEBPath + "SafeExamBrowser.Configuration.dll");
-				if (SEBVersion.FileVersion != Variables.SupportedSEB)
+
+				if (Variables.IsVersionSupported(SEBVersion.FileVersion))
 				{
-					AddLog("[ERROR] Found unsupported Safe Exam Browser version.");
-					button1.Enabled = false;
+					versionSupported = true;
+					detectedVersion = SEBVersion.FileVersion;
 				}
-				else if (SEBVersion.ProductVersion == Variables.SupportedSEB || SEBDLLVersion.ProductVersion == "1.0.0.0") // Somehow the patched version string differs from the official version string.
+				else if (Variables.IsVersionSupported(SEBVersion.ProductVersion))
 				{
-					checkBox1.Checked = false;
-					checkBox1.Enabled = false;
-					isBackup = false;
-					alreadyPatched = true;
-					button1.Text = "PATCH AGAIN/UPDATE";
-					AddLog("[WARNING] Found an already patched Safe Exam Browser.");
+					versionSupported = true;
+					detectedVersion = SEBVersion.ProductVersion;
+				}
+
+				if (!versionSupported)
+				{
+					AddLog("[ERROR] Found unsupported Safe Exam Browser version " + SEBVersion.FileVersion + " - nothing will be touched, safer to leave it alone than to half-patch it.");
+					button1.Enabled = false;
 				}
 				else
 				{
-					AddLog("[INFO] Supported Safe Exam Browser version found.");
-					AddLog("READY TO PATCH");
+					TargetVersion = detectedVersion;
+					versionSupported = true;
+
+					if (Variables.BranchFor(detectedVersion) != "main")
+					{
+						AddLog("[INFO] Found Safe Exam Browser " + detectedVersion + " - payloads will come from the '" + Variables.BranchFor(detectedVersion) + "' release on GitHub.");
+					}
+
+					var dllPatched = SEBDLLVersion.ProductVersion == "1.0.0.0";
+
+					if (dllPatched || string.Equals(SEBVersion.ProductVersion, detectedVersion, StringComparison.OrdinalIgnoreCase)) // Somehow the patched version string differs from the official version string.
+					{
+						checkBox1.Checked = false;
+						checkBox1.Enabled = false;
+						isBackup = false;
+						alreadyPatched = true;
+						button1.Text = "PATCH AGAIN/UPDATE";
+						AddLog("[WARNING] Found an already patched Safe Exam Browser.");
+					}
+					else
+					{
+						AddLog("[INFO] Supported Safe Exam Browser version found.");
+						AddLog("READY TO PATCH");
+					}
 				}
 			}
 
@@ -178,11 +207,29 @@ namespace patch_seb
 			}
 		}
 
+		private PayloadSet FetchPayloads(Action<string> log)
+		{
+			var set = PayloadProvider.GetPayloads(Environment.Is64BitOperatingSystem, TargetVersion, log);
+
+			if (set == null)
+			{
+				log("[ABORT] Cannot supply payloads for SEB " + TargetVersion + ": they must be fetched from GitHub, but there is no internet (the embedded fallback only matches SEB " + Variables.SupportedSEB + "). Nothing was changed.");
+			}
+
+			return set;
+		}
+
 		private void AutoUpdateThread()
 		{
 			try
 			{
-				var set = PayloadProvider.GetPayloads(Environment.Is64BitOperatingSystem, AddLog);
+				var set = FetchPayloads(AddLog);
+
+				if (set == null)
+				{
+					return;
+				}
+
 				var stale = PatchEngine.FindStaleFiles(SEBPath, set);
 
 				if (stale.Count == 0)
@@ -191,7 +238,7 @@ namespace patch_seb
 					return;
 				}
 
-				AddLog("[AUTO-UPDATE] " + stale.Count + " of " + PatchEngine.PayloadFileNames.Length + " payload files are outdated: " + string.Join(", ", stale));
+				AddLog("[AUTO-UPDATE] " + stale.Count + " of " + set.Files.Count + " payload files are outdated: " + string.Join(", ", stale));
 				AddLog("[AUTO-UPDATE] Updating the patched installation automatically...");
 
 				if (PatchEngine.IsSebRunning())
@@ -223,23 +270,32 @@ namespace patch_seb
 				FileVersionInfo SEBVersion = FileVersionInfo.GetVersionInfo(SEBPath + "SafeExamBrowser.exe");
 				FileVersionInfo SEBDLLVersion = FileVersionInfo.GetVersionInfo(SEBPath + "SafeExamBrowser.Configuration.dll");
 
-				if (SEBVersion.FileVersion != Variables.SupportedSEB && SEBVersion.ProductVersion != Variables.SupportedSEB && SEBDLLVersion.ProductVersion != "1.0.0.0")
+				if (!Variables.IsVersionSupported(SEBVersion.FileVersion) && !Variables.IsVersionSupported(SEBVersion.ProductVersion) && SEBDLLVersion.ProductVersion != "1.0.0.0")
 				{
-					AddLog("[ERROR] [PORTABLE] Found unsupported Safe Exam Browser version " + SEBVersion.FileVersion + " - portable patching aborted.");
+					AddLog("[ERROR] [PORTABLE] Found unsupported Safe Exam Browser version " + SEBVersion.FileVersion + " - portable patching aborted before touching anything.");
+					return;
+				}
+
+				TargetVersion = Variables.IsVersionSupported(SEBVersion.FileVersion) ? SEBVersion.FileVersion : (Variables.IsVersionSupported(SEBVersion.ProductVersion) ? SEBVersion.ProductVersion : Variables.SupportedSEB);
+				AddLog("[PORTABLE] Target SEB version: " + TargetVersion + " (payload branch: '" + Variables.BranchFor(TargetVersion) + "').");
+
+				var set = FetchPayloads(AddLog);
+
+				if (set == null)
+				{
 					return;
 				}
 
 				var backupDir = Path.Combine(Path.GetPathRoot(Application.ExecutablePath), "sebpatch_backup");
 
 				AddLog("[PORTABLE] Backing up the current installation to " + backupDir + " ...");
-				PatchEngine.BackupToFolder(SEBPath, backupDir, AddLog);
+				PatchEngine.BackupToFolder(SEBPath, backupDir, set, AddLog);
 
 				if (PatchEngine.IsSebRunning())
 				{
 					PatchEngine.KillRunningSeb(AddLog);
 				}
 
-				var set = PayloadProvider.GetPayloads(Environment.Is64BitOperatingSystem, AddLog);
 				PatchEngine.WriteFiles(SEBPath, set, AddLog);
 				AddLog("[PORTABLE] The machine is now running our patched Safe Exam Browser (payload build " + set.PayloadVersion + ").");
 
@@ -261,6 +317,13 @@ namespace patch_seb
 		{
 			try
 			{
+				var set = FetchPayloads(AddLog);
+
+				if (set == null)
+				{
+					return;
+				}
+
 				if (PatchEngine.IsSebRunning())
 				{
 					AddLog("[INFO] Safe Exam Browser is currently running - it will be closed so files can be replaced.");
@@ -269,10 +332,9 @@ namespace patch_seb
 
 				if (isBackup)
 				{
-					PatchEngine.BackupSideFiles(SEBPath, AddLog);
+					PatchEngine.BackupSideFiles(SEBPath, set, AddLog);
 				}
 
-				var set = PayloadProvider.GetPayloads(Environment.Is64BitOperatingSystem, AddLog);
 				PatchEngine.WriteFiles(SEBPath, set, AddLog);
 
 				if (isCert)

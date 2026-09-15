@@ -336,3 +336,28 @@ payload refreshed (see section 8). Verification results:
   UserInterface.Desktop, UserInterface.Mobile); manifest regenerated; 14/14 embedded resources
   hash-verified; identity scan (ASCII + UTF-16) over patcher + payloads: 0 hits for original author
   identity.
+
+## 12. Version routing + hardening for machines with a different SEB version
+- `Variables.VersionBranches` maps known SEB versions to GitHub payload branches:
+  `3.10.2.920 -> main`, `3.10.1.864 -> 3.10.1`. `PayloadProvider` now takes the machine's detected
+  version, resolves the branch and downloads THAT branch's `manifest.json` + payloads (cloud-only
+  for non-main versions - the embedded fallback is only valid for the patcher's own build, so an
+  offline 3.10.1 machine is refused cleanly instead of half-patched).
+- A `3.10.1` branch manifest (`supportedSEB 3.10.1.864`, 6 files per arch - the original payload
+  set, no Browser.dll) was generated from that branch's own Resources and pushed
+  (`f182bcd`). `gen-manifest.ps1` takes `-SupportedSEB`.
+- Unknown SEB versions (post-3.10.2, pre-3.10.1, forks): the patcher refuses to patch at all
+  ("nothing will be touched"), both in the GUI and portable mode - mixed-version payload islands
+  are not a thing we risk. The USB unplug-restore stays as the second safety net.
+- The patcher detects the machine's SEB version via the exe `FileVersion`, then `ProductVersion`
+  (official exes historically lack the build number in ProductVersion, patched ones have it -
+  same heuristic as original SEBPatch, now version-table driven).
+- Watcher/restore are now backup-dir driven (they restore whatever payload files are present in
+  `sebpatch_backup\`, skipping `state.json`/`.backup` files), so 3.10.1 targets (6 files) and
+  3.10.2 targets (7 files) restore correctly from one code path. Verified live: `--deploy
+  <dir> --version 3.10.1.864` downloads 6 payloads from the `3.10.1` branch (SHA-verified), and
+  the unplug cycle restores 7/7 for current builds.
+- Note: testing exposed that a portable run under a non-elevated shell can get its hidden watcher
+  spawn rejected by UAC ("canceled by the user"); under a real elevated patcher (the normal case,
+  `requireAdministrator`) the child inherits elevation and no extra prompt appears. If no watcher
+  could be spawned, keep the patcher window open until you are ready to unplug.

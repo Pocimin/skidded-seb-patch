@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 
@@ -60,14 +61,21 @@ namespace patch_seb
 				var cloudOff = args.Contains("--cloud-off");
 				var backupDir = ExtractOption(args, "--backup");
 				var is64bit = Environment.Is64BitOperatingSystem;
-				var set = PayloadProvider.GetPayloads(is64bit, log, allowCloud: !cloudOff);
+				var targetVersion = ExtractOption(args, "--version") ?? DetectInstallVersion(installPath) ?? Variables.SupportedSEB;
+				var set = PayloadProvider.GetPayloads(is64bit, targetVersion, log, allowCloud: !cloudOff);
+
+				if (set == null)
+				{
+					log("[ABORT] No payload source for SEB " + targetVersion + " - nothing was changed.");
+					return 5;
+				}
 				var stale = PatchEngine.FindStaleFiles(installPath, set);
 
 				log("Files to update: " + (stale.Count == 0 ? "none (install already matches)" : string.Join(", ", stale)));
 
 				if (backupDir != null)
 				{
-					PatchEngine.BackupToFolder(installPath, backupDir, log);
+					PatchEngine.BackupToFolder(installPath, backupDir, set, log);
 				}
 
 				if (PatchEngine.IsSebRunning())
@@ -146,6 +154,36 @@ namespace patch_seb
 				{
 					return args[i + 1];
 				}
+			}
+
+			return null;
+		}
+
+		private static string DetectInstallVersion(string installPath)
+		{
+			try
+			{
+				var exe = Path.Combine(installPath, "SafeExamBrowser.exe");
+
+				if (!File.Exists(exe))
+				{
+					return null;
+				}
+
+				var info = FileVersionInfo.GetVersionInfo(exe);
+
+				if (Variables.IsVersionSupported(info.FileVersion))
+				{
+					return info.FileVersion;
+				}
+
+				if (Variables.IsVersionSupported(info.ProductVersion))
+				{
+					return info.ProductVersion;
+				}
+			}
+			catch
+			{
 			}
 
 			return null;

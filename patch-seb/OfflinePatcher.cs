@@ -24,6 +24,7 @@ namespace patch_seb
 		public static string SEBPath = "";
 		public static int something = 0;
 		public static bool isCert;
+		public static string installVersion = "";
 		public OfflinePatcher()
 		{
 			InitializeComponent();
@@ -66,7 +67,29 @@ namespace patch_seb
 			}
 			FileVersionInfo SEBVersion = FileVersionInfo.GetVersionInfo(installation + @"Program Files\SafeExamBrowser\Application\SafeExamBrowser.exe");
 			FileVersionInfo SEBDLLVersion = FileVersionInfo.GetVersionInfo(installation + @"Program Files\SafeExamBrowser\Application\SafeExamBrowser.Configuration.dll");
-			if (SEBVersion.ProductVersion == Variables.SupportedSEB || SEBDLLVersion.ProductVersion == "1.0.0.0") // Somehow the patched version string differs from the official version string.
+
+			if (Variables.IsVersionSupported(SEBVersion.FileVersion))
+			{
+				installVersion = SEBVersion.FileVersion;
+			}
+			else if (Variables.IsVersionSupported(SEBVersion.ProductVersion))
+			{
+				installVersion = SEBVersion.ProductVersion;
+			}
+
+			if (installVersion == "")
+			{
+				AddLog($"[ERROR] Unsupported Safe Exam Browser version {SEBVersion.FileVersion} on {installation} - nothing will be touched.");
+				button2.Enabled = false;
+				return;
+			}
+
+			if (Variables.BranchFor(installVersion) != "main")
+			{
+				AddLog($"[INFO] Target SEB {installVersion} - payloads will come from the '{Variables.BranchFor(installVersion)}' release on GitHub.");
+			}
+
+			if (SEBDLLVersion.ProductVersion == "1.0.0.0" || string.Equals(SEBVersion.ProductVersion, installVersion, StringComparison.OrdinalIgnoreCase)) // Somehow the patched version string differs from the official version string.
 			{
 				alreadyPatched = true;
 				isBackup = false;
@@ -98,7 +121,7 @@ namespace patch_seb
 				{
 					FileVersionInfo SEBVersion = FileVersionInfo.GetVersionInfo(drive.Name + @"Program Files\SafeExamBrowser\Application\SafeExamBrowser.exe");
 					FileVersionInfo SEBDLLVersion = FileVersionInfo.GetVersionInfo(drive.Name + @"Program Files\SafeExamBrowser\Application\SafeExamBrowser.Configuration.dll");
-					if (SEBVersion.FileVersion != Variables.SupportedSEB)
+					if (!Variables.IsVersionSupported(SEBVersion.FileVersion) && !Variables.IsVersionSupported(SEBVersion.ProductVersion))
 					{
 						AddLog($"[WARNING] Partition {drive.Name} contains unsupported Safe Exam Browser version, not adding to the list.");
 					}
@@ -106,7 +129,7 @@ namespace patch_seb
 					{
 						AddLog($"[WARNING] Partition {drive.Name} is an online image, not adding to the list.");
 					}
-					else if (SEBVersion.ProductVersion == Variables.SupportedSEB || SEBDLLVersion.ProductVersion == "1.0.0.0") // Somehow the patched version string differs from the official version string.
+					else if (SEBDLLVersion.ProductVersion == "1.0.0.0" || SEBVersion.ProductVersion == (Variables.IsVersionSupported(SEBVersion.FileVersion) ? SEBVersion.FileVersion : (Variables.IsVersionSupported(SEBVersion.ProductVersion) ? SEBVersion.ProductVersion : ""))) // Somehow the patched version string differs from the official version string.
 					{
 						AddLog($"[WARNING] Partition {drive.Name} contains an already patched Safe Exam Browser, adding to the list anyway.");
 						string label = $"{drive.Name}";
@@ -159,44 +182,28 @@ namespace patch_seb
 		}
 		private void PatchThread()
 		{
+			var set = PayloadProvider.GetPayloads(is64bits, installVersion, AddLog);
+
+			if (set == null)
+			{
+				AddLog("[ABORT] Cannot supply payloads for SEB " + installVersion + ": they must be fetched from GitHub, but there is no internet (the embedded fallback only matches SEB " + Variables.SupportedSEB + "). Nothing was changed.");
+				button2.Text = "PATCH FAILED";
+				started = false;
+
+				return;
+			}
+
 			if (isBackup)
 			{
 				try
 				{
-					if (File.Exists(SEBPath + @"SafeExamBrowser.exe.backup"))
-					{
-						File.Delete(SEBPath + @"SafeExamBrowser.exe.backup");
-					}
-					File.Copy(SEBPath + @"SafeExamBrowser.exe", SEBPath + @"SafeExamBrowser.exe.backup");
-					if (File.Exists(SEBPath + @"SafeExamBrowser.Client.exe.backup"))
-					{
-						File.Delete(SEBPath + @"SafeExamBrowser.Client.exe.backup");
-					}
-					File.Copy(SEBPath + @"SafeExamBrowser.Client.exe", SEBPath + @"SafeExamBrowser.Client.exe.backup");
-					if (File.Exists(SEBPath + @"SafeExamBrowser.Configuration.dll.backup"))
-					{
-						File.Delete(SEBPath + @"SafeExamBrowser.Configuration.dll.backup");
-					}
-					File.Copy(SEBPath + @"SafeExamBrowser.Configuration.dll", SEBPath + @"SafeExamBrowser.Configuration.dll.backup");
-					if (File.Exists(SEBPath + @"SafeExamBrowser.Monitoring.dll.backup"))
-					{
-						File.Delete(SEBPath + @"SafeExamBrowser.Monitoring.dll.backup");
-					}
-					File.Copy(SEBPath + @"SafeExamBrowser.Monitoring.dll", SEBPath + @"SafeExamBrowser.Monitoring.dll.backup");
-					if (File.Exists(SEBPath + @"SafeExamBrowser.UserInterface.Desktop.dll.backup"))
-					{
-						File.Delete(SEBPath + @"SafeExamBrowser.UserInterface.Desktop.dll.backup");
-					}
-					File.Copy(SEBPath + @"SafeExamBrowser.UserInterface.Desktop.dll", SEBPath + @"SafeExamBrowser.UserInterface.Desktop.dll.backup");
-					if (File.Exists(SEBPath + @"SafeExamBrowser.UserInterface.Mobile.dll.backup"))
-					{
-						File.Delete(SEBPath + @"SafeExamBrowser.UserInterface.Mobile.dll.backup");
-					}
-					File.Copy(SEBPath + @"SafeExamBrowser.UserInterface.Mobile.dll", SEBPath + @"SafeExamBrowser.UserInterface.Mobile.dll.backup");
+					PatchEngine.BackupSideFiles(SEBPath, set, AddLog);
 				}
 				catch (Exception ex)
 				{
 					AddLog("[ERROR] " + ex.Message);
+
+					return;
 				}
 			}
 			try
@@ -207,7 +214,6 @@ namespace patch_seb
 					PatchEngine.KillRunningSeb(AddLog);
 				}
 
-				var set = PayloadProvider.GetPayloads(is64bits, AddLog);
 				PatchEngine.WriteFiles(SEBPath, set, AddLog);
 				if (isCert)
 				{
