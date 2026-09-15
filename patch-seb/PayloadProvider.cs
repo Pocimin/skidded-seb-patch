@@ -42,8 +42,7 @@ namespace patch_seb
 				return cache[key];
 			}
 
-			var branch = Variables.BranchFor(version);
-			var set = allowCloud ? TryDownloadSet(arch, branch, version, log) : null;
+			var set = allowCloud ? TryDownloadSet(arch, version, log) : null;
 
 			if (set == null && version.Equals(Variables.SupportedSEB, StringComparison.OrdinalIgnoreCase))
 			{
@@ -62,15 +61,19 @@ namespace patch_seb
 			return set;
 		}
 
-		private static PayloadSet TryDownloadSet(string arch, string branch, string version, Action<string> log)
+		private static PayloadSet TryDownloadSet(string arch, string version, Action<string> log)
 		{
 			try
 			{
+				string branch;
+				string subPath;
+				Variables.ResolveSource(version, out branch, out subPath);
+
 				log("[CLOUD] Fetching payload manifest for SEB " + version + " from branch '" + branch + "' ...");
-				log("[CLOUD] " + Variables.ManifestUrl(branch));
+				log("[CLOUD] " + Variables.ManifestUrlFor(version));
 
 				var client = new WebClient();
-				var manifest = new JavaScriptSerializer().Deserialize<ManifestData>(Encoding.UTF8.GetString(client.DownloadData(Variables.ManifestUrl(branch))));
+				var manifest = new JavaScriptSerializer().Deserialize<ManifestData>(Encoding.UTF8.GetString(client.DownloadData(Variables.ManifestUrlFor(version))));
 
 				if (manifest == null || manifest.files == null || !manifest.files.ContainsKey(arch))
 				{
@@ -92,7 +95,7 @@ namespace patch_seb
 						continue;
 					}
 
-					var url = Variables.PayloadUrlBase(branch) + arch + "/" + entryName;
+					var url = Variables.PayloadUrlBaseFor(version) + arch + "/" + entryName;
 					log("[CLOUD] Downloading " + entryName + " ...");
 
 					var data = client.DownloadData(url);

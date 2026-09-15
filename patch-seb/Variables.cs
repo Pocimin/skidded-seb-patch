@@ -18,6 +18,63 @@ namespace patch_seb
 			{ "3.10.1.864", "3.10.1" }
 		};
 
+		public static readonly Dictionary<string, string> VersionDirs = new Dictionary<string, string>
+		{
+			{ "3.10.0.826", "3.10.0.826" },
+			{ "3.9.0.787", "3.9.0.787" },
+			{ "3.8.0.742", "3.8.0.742" }
+		};
+
+		public static bool IsVersionSupported(string version)
+		{
+			var trimmed = version == null ? null : version.Trim();
+
+			return !string.IsNullOrEmpty(trimmed) && (VersionBranches.ContainsKey(trimmed) || VersionDirs.ContainsKey(trimmed));
+		}
+
+		public static void ResolveSource(string version, out string branch, out string subPath)
+		{
+			var trimmed = version == null ? null : version.Trim();
+			branch = "main";
+			subPath = "patch-seb";
+
+			if (string.IsNullOrEmpty(trimmed))
+			{
+				return;
+			}
+
+			if (VersionBranches.ContainsKey(trimmed))
+			{
+				branch = VersionBranches[trimmed];
+				subPath = "patch-seb";
+				return;
+			}
+
+			if (VersionDirs.ContainsKey(trimmed))
+			{
+				branch = "main";
+				subPath = "patch-seb/versions/" + VersionDirs[trimmed];
+			}
+		}
+
+		public static string ManifestUrlFor(string version)
+		{
+			string branch;
+			string subPath;
+			ResolveSource(version, out branch, out subPath);
+
+			return $"https://raw.githubusercontent.com/{RepoOwner}/{RepoName}/{branch}/{subPath}/manifest.json";
+		}
+
+		public static string PayloadUrlBaseFor(string version)
+		{
+			string branch;
+			string subPath;
+			ResolveSource(version, out branch, out subPath);
+
+			return $"https://raw.githubusercontent.com/{RepoOwner}/{RepoName}/{branch}/{subPath}/Resources/";
+		}
+
 		public static bool IsVersionSupported(string version)
 		{
 			return !string.IsNullOrEmpty(version) && VersionBranches.ContainsKey(version.Trim());
