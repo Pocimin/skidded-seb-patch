@@ -39,6 +39,16 @@
     <WarningLevel>3</WarningLevel>
     <Prefer32Bit>false</Prefer32Bit>
   </PropertyGroup>
+  <PropertyGroup Condition=" '$(Keyed)' == 'true' ">
+    <DefineConstants>$(DefineConstants);LICENSED</DefineConstants>
+    <AssemblyName>patch-seb-keyed</AssemblyName>
+    <OutDir>bin\Release-keyed\</OutDir>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(NoManifest)' == 'true' ">
+    <ApplicationManifest>app.asinvoker.manifest</ApplicationManifest>
+    <AssemblyName>patch-seb-keyed-test</AssemblyName>
+    <OutDir>bin\Release-keyed-test\</OutDir>
+  </PropertyGroup>
   <PropertyGroup>
     <ApplicationIcon>SafeExamBrowser.ico</ApplicationIcon>
   </PropertyGroup>
@@ -61,6 +71,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="CommandLineRunner.cs" />
+    <Compile Include="LicenseClient.cs" />
     <Compile Include="Form1.cs">
       <SubType>Form</SubType>
     </Compile>

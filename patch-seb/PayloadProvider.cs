@@ -63,77 +63,84 @@ namespace patch_seb
 
 		private static PayloadSet TryDownloadSet(string arch, string version, Action<string> log)
 		{
-			try
+			var candidates = new Tuple<string, string>[]
 			{
-				string branch;
-				string subPath;
-				Variables.ResolveSource(version, out branch, out subPath);
+				new Tuple<string, string>(Variables.VpsManifestUrlFor(version), Variables.VpsPayloadUrlBaseFor(version)),
+				new Tuple<string, string>(Variables.GitHubManifestUrlFor(version), Variables.GitHubPayloadUrlBaseFor(version))
+			};
 
-				log("[CLOUD] Fetching payload manifest for SEB " + version + " from branch '" + branch + "' ...");
-				log("[CLOUD] " + Variables.ManifestUrlFor(version));
-
-				var client = new WebClient();
-				var manifest = new JavaScriptSerializer().Deserialize<ManifestData>(Encoding.UTF8.GetString(client.DownloadData(Variables.ManifestUrlFor(version))));
-
-				if (manifest == null || manifest.files == null || !manifest.files.ContainsKey(arch))
+			foreach (var candidate in candidates)
+			{
+				try
 				{
-					log("[CLOUD] Manifest is missing the '" + arch + "' section.");
-					return null;
-				}
+					log("[CLOUD] Fetching payload manifest for SEB " + version + " ...");
+					log("[CLOUD] " + candidate.Item1);
 
-				var set = new PayloadSet
-				{
-					Arch = arch,
-					PayloadVersion = string.IsNullOrEmpty(manifest.supportedSEB) ? version : manifest.supportedSEB,
-					FromCloud = true
-				};
+					var client = new WebClient();
+					client.Headers[HttpRequestHeader.UserAgent] = "patch-seb";
+					var manifest = new JavaScriptSerializer().Deserialize<ManifestData>(Encoding.UTF8.GetString(client.DownloadData(candidate.Item1)));
 
-				foreach (var entryName in manifest.files[arch].Keys)
-				{
-					if (!IsPayloadFileName(entryName))
+					if (manifest == null || manifest.files == null || !manifest.files.ContainsKey(arch))
 					{
-						continue;
-					}
-
-					var url = Variables.PayloadUrlBaseFor(version) + arch + "/" + entryName;
-					log("[CLOUD] Downloading " + entryName + " ...");
-
-					var data = client.DownloadData(url);
-
-					if (data == null || data.Length == 0)
-					{
-						log("[CLOUD] " + entryName + " came back empty.");
+						log("[CLOUD] Manifest is missing the '" + arch + "' section.");
 						return null;
 					}
 
-					var expectSha = GetManifestSha(manifest.files[arch][entryName]);
-					var actualSha = PatchEngine.Sha256(data);
-
-					if (!string.IsNullOrEmpty(expectSha) && !string.Equals(expectSha, actualSha, StringComparison.OrdinalIgnoreCase))
+					var set = new PayloadSet
 					{
-						log("[CLOUD] " + entryName + " failed the SHA-256 verification against the manifest.");
+						Arch = arch,
+						PayloadVersion = string.IsNullOrEmpty(manifest.supportedSEB) ? version : manifest.supportedSEB,
+						FromCloud = true
+					};
+
+					foreach (var entryName in manifest.files[arch].Keys)
+					{
+						if (!IsPayloadFileName(entryName))
+						{
+							continue;
+						}
+
+						var url = candidate.Item2 + arch + "/" + entryName;
+						log("[CLOUD] Downloading " + entryName + " ...");
+
+						var data = client.DownloadData(url);
+
+						if (data == null || data.Length == 0)
+						{
+							log("[CLOUD] " + entryName + " came back empty.");
+							return null;
+						}
+
+						var expectSha = GetManifestSha(manifest.files[arch][entryName]);
+						var actualSha = PatchEngine.Sha256(data);
+
+						if (!string.IsNullOrEmpty(expectSha) && !string.Equals(expectSha, actualSha, StringComparison.OrdinalIgnoreCase))
+						{
+							log("[CLOUD] " + entryName + " failed the SHA-256 verification against the manifest.");
+							return null;
+						}
+
+						set.Files.Add(new PayloadFile { Name = entryName, Data = data, Sha256 = actualSha });
+						log("[CLOUD] " + entryName + " OK (" + data.Length + " bytes, SHA-256 verified).");
+					}
+
+					if (set.Files.Count == 0)
+					{
+						log("[CLOUD] Manifest listed no payload files.");
 						return null;
 					}
 
-					set.Files.Add(new PayloadFile { Name = entryName, Data = data, Sha256 = actualSha });
-					log("[CLOUD] " + entryName + " OK (" + data.Length + " bytes, SHA-256 verified).");
-				}
+					log("[CLOUD] Payload set v" + set.PayloadVersion + " (" + arch + ", " + set.Files.Count + " files) ready from " + candidate.Item1);
 
-				if (set.Files.Count == 0)
+					return set;
+				}
+				catch (Exception e)
 				{
-					log("[CLOUD] Manifest listed no payload files.");
-					return null;
+					log("[CLOUD] Not available from " + candidate.Item1 + " (" + e.Message + ").");
 				}
-
-				log("[CLOUD] Payload set v" + set.PayloadVersion + " (" + arch + ", " + set.Files.Count + " files) ready from GitHub, branch '" + branch + "'.");
-
-				return set;
 			}
-			catch (Exception e)
-			{
-				log("[CLOUD] Not available (" + e.Message + "). ");
-				return null;
-			}
+
+			return null;
 		}
 
 		private static bool IsPayloadFileName(string name)

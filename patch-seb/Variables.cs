@@ -11,6 +11,7 @@ namespace patch_seb
 		public static string SupportedSEB = "3.10.2.920";
 		public static string RepoOwner = "Pocimin";
 		public static string RepoName = "skidded-seb-patch";
+		public static string VpsBase = "http://20.188.120.231:8095";
 
 		public static readonly Dictionary<string, string> VersionBranches = new Dictionary<string, string>
 		{
@@ -57,24 +58,6 @@ namespace patch_seb
 			}
 		}
 
-		public static string ManifestUrlFor(string version)
-		{
-			string branch;
-			string subPath;
-			ResolveSource(version, out branch, out subPath);
-
-			return $"https://raw.githubusercontent.com/{RepoOwner}/{RepoName}/{branch}/{subPath}/manifest.json";
-		}
-
-		public static string PayloadUrlBaseFor(string version)
-		{
-			string branch;
-			string subPath;
-			ResolveSource(version, out branch, out subPath);
-
-			return $"https://raw.githubusercontent.com/{RepoOwner}/{RepoName}/{branch}/{subPath}/Resources/";
-		}
-
 		public static string BranchFor(string version)
 		{
 			var trimmed = version == null ? null : version.Trim();
@@ -83,6 +66,78 @@ namespace patch_seb
 			ResolveSource(trimmed, out branch, out subPath);
 
 			return branch;
+		}
+
+		public static string GitHubManifestUrlFor(string version)
+		{
+			string branch;
+			string subPath;
+			ResolveSource(version, out branch, out subPath);
+
+			return $"https://raw.githubusercontent.com/{RepoOwner}/{RepoName}/{branch}/{subPath}/manifest.json";
+		}
+
+		public static string GitHubPayloadUrlBaseFor(string version)
+		{
+			string branch;
+			string subPath;
+			ResolveSource(version, out branch, out subPath);
+
+			return $"https://raw.githubusercontent.com/{RepoOwner}/{RepoName}/{branch}/{subPath}/Resources/";
+		}
+
+		public static string VpsScopeFor(string version)
+		{
+			var branch = BranchFor(version);
+
+			return branch == "main" ? "" : branch + "/";
+		}
+
+		public static string VpsManifestUrlFor(string version)
+		{
+			string branch;
+			string subPath;
+			ResolveSource(version, out branch, out subPath);
+
+			return $"{VpsBase}/{VpsScopeFor(version)}{subPath}/manifest.json";
+		}
+
+		public static string VpsPayloadUrlBaseFor(string version)
+		{
+			string branch;
+			string subPath;
+			ResolveSource(version, out branch, out subPath);
+
+			return $"{VpsBase}/{VpsScopeFor(version)}{subPath}/Resources/";
+		}
+
+		public static string[] PayloadBasesFor(string version)
+		{
+			return new string[]
+			{
+				VpsBase,
+				$"https://raw.githubusercontent.com/{RepoOwner}/{RepoName}/{BranchFor(version)}"
+			};
+		}
+
+		public static string LicenseServer
+		{
+			get
+			{
+				var env = Environment.GetEnvironmentVariable("SEBPATCH_LICENSE_SERVER");
+
+				if (!string.IsNullOrEmpty(env))
+				{
+					return env.TrimEnd('/');
+				}
+
+				return VpsBase;
+			}
+		}
+
+		public static string LicenseActivateUrl
+		{
+			get { return LicenseServer + "/api/activate"; }
 		}
 	}
 }

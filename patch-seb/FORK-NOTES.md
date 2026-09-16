@@ -387,3 +387,32 @@ payload refreshed (see section 8). Verification results:
 - `.gitignore` note: the repo's build-output ignores (`x64/`, `x86/`) also match the per-version
   payload folders, so committing them requires `git add -f patch-seb/versions` (or adding a
   negation rule) - keep that in mind for future versions.
+
+## 14. VPS-first payload hosting + license-gated patcher
+- Payload/manifest sources are now tried VPS-first, GitHub second (`PayloadProvider` iterates
+  two candidate bases). `Variables.VpsBase` defaults to `http://20.188.120.231:8095` and mirrors
+  the repo layout: `/patch-seb/manifest.json`, `/patch-seb/Resources/{x64,x86}/`,
+  `/patch-seb/versions/<SEB>/...`, and a `/3.10.1/` scope for the 3.10.1 branch. This lets the
+  repo go private without breaking the patcher's cloud path (the GitHub base simply becomes the
+  secondary/fallback - anonymous raw 404s once private). Embedded payloads remain the last fallback
+  for the patcher's own build (3.10.2.920).
+- License-gated flavor (separate build, `patch-seb-keyed.exe` via `Keyed` csproj property →
+  `DefineConstants; LICENSED`, out `bin\Release-keyed\`; requires Administrator like the free one):
+  - HWID = SHA-256 of `HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid`, fallback
+    `machine\user`. Stable per machine.
+  - Before ANY patching: prompts for a license key and POSTs
+    `{key, hwid}` to `http://20.188.120.231:8095/api/activate`; server is the single source of
+    truth (ok / invalid key / hwid mismatch / expired come back from the server, no local
+    key/expiry logic). A `--key <key>` CLI arg activates silently (for headless/automation use).
+    HTTP non-200 bodies (`{"ok":false,"reason":"..."}`, e.g. 403) are parsed so the real server
+    reason is shown instead of a generic network error.
+  - On a successful activate the server's `expiresAt` is stored in `.seb_patch_state` next to the
+    patcher. On every subsequent run, if now >= expiry the patcher deletes/restores the patched
+    SEB payload files (side `.backup` files when present), clears the state and exits (self-purge,
+    exit code 7).
+  - Headless self-test `--lic-self-test <outfile>` (LICENSED build only) writes a JSON report
+    exercising HWID, activate, state, expiry + purge. Verified against the live server (invalid
+    key -> "invalid key"), a local stub (ok:true -> state saved -> expired -> purged), stable HWID.
+  - A `NoManifest` csproj property plus `app.asinvoker.manifest` produce a non-elevated test
+    variant (`bin\Release-keyed-test\patch-seb-keyed-test.exe`) used for automated local tests
+    only; the user-facing builds keep `requireAdministrator`.

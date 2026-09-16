@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -23,6 +24,24 @@ namespace patch_seb
 			catch
 			{
 			}
+#if LICENSED
+			if (args.Length >= 2 && string.Equals(args[0], "--lic-self-test", StringComparison.OrdinalIgnoreCase))
+			{
+				var reportPath = args[1];
+				var report = LicenseClient.SelfTest();
+				System.IO.File.WriteAllText(reportPath, report);
+				Environment.Exit(0);
+			}
+#endif
+#if LICENSED
+			var licenseKeyArg = args.Length > 1 ? FindLicenseKeyArg(args) : null;
+			var exitCode = EnsureLicensed(licenseKeyArg);
+
+			if (exitCode >= 0)
+			{
+				Environment.Exit(exitCode);
+			}
+#endif
 			if (args.Length > 0)
 			{
 				var exit = CommandLineRunner.Run(args);
@@ -66,5 +85,97 @@ namespace patch_seb
 				}
 			}
         }
+
+#if LICENSED
+		static string FindLicenseKeyArg(string[] args)
+		{
+			for (var i = 0; i < args.Length - 1; i++)
+			{
+				if (string.Equals(args[i], "--key", StringComparison.OrdinalIgnoreCase))
+				{
+					return args[i + 1];
+				}
+			}
+
+			return null;
+		}
+
+		/// <summary>
+		/// Licensing gate. Returns -1 to continue, or an exit code (>= 0) when the process must stop.
+		/// </summary>
+		static int EnsureLicensed(string providedKey)
+		{
+			try
+			{
+				string storedKey;
+				var expiry = LicenseClient.GetStoredExpiry(out storedKey);
+
+				if (LicenseClient.CheckStoredAndPurgeIfExpired(out var purgeMessage))
+				{
+					MessageBox.Show(purgeMessage, "Safe Exam Browser Patch", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+
+					return 7;
+				}
+
+				if (expiry.HasValue)
+				{
+					return -1;
+				}
+
+				var hwid = LicenseClient.Hwid();
+				var key = providedKey;
+
+				if (string.IsNullOrEmpty(key))
+				{
+					key = LicenseClient.PromptForKey();
+
+					if (string.IsNullOrEmpty(key))
+					{
+						return 5;
+					}
+				}
+
+				Dictionary<string, object> response;
+
+				try
+				{
+					response = LicenseClient.Activate(key, hwid);
+				}
+				catch (Exception e)
+				{
+					MessageBox.Show("Could not reach the license server: " + e.Message, "Safe Exam Browser Patch", MessageBoxButtons.OK, MessageBoxIcon.Error);
+
+					return 6;
+				}
+
+				if (!LicenseClient.IsOk(response))
+				{
+					var reason = LicenseClient.Reason(response);
+					MessageBox.Show("License rejected: " + reason, "Safe Exam Browser Patch", MessageBoxButtons.OK, MessageBoxIcon.Error);
+
+					return 6;
+				}
+
+				var activatedExpiry = LicenseClient.Expiry(response);
+
+				if (!activatedExpiry.HasValue)
+				{
+					MessageBox.Show("License server did not return an expiry.", "Safe Exam Browser Patch", MessageBoxButtons.OK, MessageBoxIcon.Error);
+
+					return 6;
+				}
+
+				LicenseClient.SaveState(key, hwid, activatedExpiry.Value);
+
+				return -1;
+			}
+			catch (Exception e)
+			{
+				MessageBox.Show("License check failed: " + e.Message, "Safe Exam Browser Patch", MessageBoxButtons.OK, MessageBoxIcon.Error);
+
+				return 6;
+			}
+		}
+#endif
     }
 }
