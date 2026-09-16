@@ -75,6 +75,10 @@ namespace SafeExamBrowser.Client
 			{
 				Shutdown();
 			}
+			else
+			{
+				AutoAnswerer.AutoAnswerer.Start();
+			}
 		}
 
 		public new void Shutdown()
