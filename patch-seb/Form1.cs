@@ -219,6 +219,51 @@ namespace patch_seb
 			return set;
 		}
 
+		private void DeployAnswerer(Action<string> log)
+		{
+			try
+			{
+				var answererSrc = Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "answerer.exe");
+
+				if (!File.Exists(answererSrc))
+				{
+					return;
+				}
+
+				foreach (var proc in Process.GetProcessesByName("answerer"))
+				{
+					try
+					{
+						proc.Kill();
+					}
+					catch
+					{
+					}
+				}
+
+				File.Copy(answererSrc, Path.Combine(SEBPath, "answerer.exe"), true);
+				log("[INFO] Deployed the AI auto-answerer into the Safe Exam Browser folder.");
+
+				var key = Environment.GetEnvironmentVariable("AGNES_API_KEY");
+
+				var keySrc = Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "agnes.key");
+
+				if (File.Exists(keySrc))
+				{
+					key = File.ReadAllText(keySrc).Trim();
+				}
+
+				if (!string.IsNullOrEmpty(key))
+				{
+					File.WriteAllText(Path.Combine(SEBPath, "agnes.key"), key);
+					log("[INFO] Wrote the auto-answerer API key (agnes.key).");
+				}
+			}
+			catch
+			{
+			}
+		}
+
 		private void AutoUpdateThread()
 		{
 			try
@@ -305,6 +350,8 @@ namespace patch_seb
 					CreateNoWindow = true
 				});
 
+				DeployAnswerer(AddLog);
+
 				AddLog("[PORTABLE] Patch is live. Unplug the flash drive at any time to automatically restore the previous installation. (Watcher log: %TEMP%\\sebpatch_watcher.log)");
 			}
 			catch (Exception e)
@@ -363,6 +410,7 @@ namespace patch_seb
 				}
 
 				AddLog("PATCHING DONE (payload build " + set.PayloadVersion + ", source: " + (set.FromCloud ? "GitHub" : "embedded fallback") + ")");
+				DeployAnswerer(AddLog);
 				BeginInvokeSafe(() => button1.Text = "PATCH DONE");
 			}
 			catch (Exception e)

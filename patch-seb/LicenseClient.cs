@@ -311,18 +311,23 @@ namespace patch_seb
 		{
 			var sb = new StringBuilder();
 			var hwid = Hwid();
+			var testKey = Environment.GetEnvironmentVariable("SEBPATCH_TEST_KEY");
+			if (string.IsNullOrEmpty(testKey))
+			{
+				testKey = "TESTOK";
+			}
 			sb.Append("{\"hwid\":\"" + hwid + "\"");
 
 			try
 			{
-				var response = Activate("TESTOK", hwid);
+				var response = Activate(testKey, hwid);
 				sb.Append(",\"activateOk\":\"" + IsOk(response) + "\"");
 				sb.Append(",\"activateReason\":\"" + EscapeJson(Reason(response)) + "\"");
 				var expiry = Expiry(response);
 
 				if (expiry.HasValue)
 				{
-					SaveState("TESTOK", hwid, expiry.Value);
+					SaveState(testKey, hwid, expiry.Value);
 				}
 			}
 			catch (Exception e)

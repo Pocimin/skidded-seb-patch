@@ -37,6 +37,11 @@ namespace patch_seb
 
 			log("Watcher started. install=" + installPath + " backup=" + backupDir);
 
+			var keepPatch = File.Exists(Path.Combine(Path.GetPathRoot(backupDir) ?? "\\", "sebpatch-no-restore"));
+			log(keepPatch
+				? "Cleanup on unplug is DISABLED (sebpatch-no-restore found on the drive) - the patch will be left in place."
+				: "Cleanup on unplug is enabled - unplugging will restore the previous installation.");
+
 			var backups = new List<PayloadFile>();
 
 			try
@@ -84,6 +89,13 @@ namespace patch_seb
 			}
 
 			log("Backup directory is no longer reachable (drive unplugged). Restoring original files to " + installPath);
+
+			if (keepPatch)
+			{
+				log("Cleanup is disabled - leaving the patched install in place. Nothing was restored.");
+
+				return 0;
+			}
 
 			PatchEngine.KillRunningSeb(log);
 
