@@ -64,10 +64,10 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 			Opacity = 1.0;
 			Show();
 
-			// Let the layout expand to the text, then re-anchor bottom-right so growth is inward.
+			// Let the layout expand to the text, then re-anchor bottom-right (lifted above the taskbar).
 			UpdateLayout();
 			Left = SystemParameters.WorkArea.Right - ActualWidth - 8;
-			Top = SystemParameters.WorkArea.Bottom - ActualHeight - 8;
+			Top = SystemParameters.WorkArea.Bottom - ActualHeight - 46;
 
 			hideTimer.Stop();
 			hideTimer.Start();

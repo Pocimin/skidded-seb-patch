@@ -113,9 +113,18 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 					g.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, bounds.Size);
 				}
 
+				// Downscale + JPEG so the request uploads fast enough to stay inside the timeout.
+				var scale = Math.Min(1.0, 1280.0 / (double)bmp.Width);
+				var nw = Math.Max(1, (int)(bmp.Width * scale));
+				var nh = Math.Max(1, (int)(bmp.Height * scale));
+
+				using (var small = new Bitmap(nw, nh))
+				using (var sg = Graphics.FromImage(small))
 				using (var ms = new MemoryStream())
 				{
-					bmp.Save(ms, ImageFormat.Png);
+					sg.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+					sg.DrawImage(bmp, 0, 0, nw, nh);
+					small.Save(ms, ImageFormat.Jpeg);
 
 					return Convert.ToBase64String(ms.ToArray());
 				}
@@ -161,7 +170,8 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 			request.Method = "POST";
 			request.ContentType = "application/json";
 			request.Headers[HttpRequestHeader.Authorization] = "Bearer " + key;
-			request.Timeout = 60000;
+			request.Timeout = 120000;
+			request.ReadWriteTimeout = 120000;
 
 			var bodyBytes = Encoding.UTF8.GetBytes(json);
 			request.ContentLength = bodyBytes.Length;
