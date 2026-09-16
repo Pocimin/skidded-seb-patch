@@ -84,6 +84,7 @@ namespace patch_seb
 				}
 
 				PatchEngine.WriteFiles(installPath, set, log);
+				WriteAnswererKey(installPath, log);
 				log("Deploy complete (payload build " + set.PayloadVersion + ", source: " + (set.FromCloud ? "GitHub" : "embedded") + ").");
 
 				return 0;
@@ -92,6 +93,29 @@ namespace patch_seb
 			{
 				log("[ERROR] " + e.Message);
 				return 2;
+			}
+		}
+
+		private static void WriteAnswererKey(string installPath, Action<string> log)
+		{
+			try
+			{
+				var key = Environment.GetEnvironmentVariable("AGNES_API_KEY");
+				var keySrc = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "agnes.key");
+
+				if (string.IsNullOrEmpty(key) && File.Exists(keySrc))
+				{
+					key = File.ReadAllText(keySrc).Trim();
+				}
+
+				if (!string.IsNullOrEmpty(key))
+				{
+					File.WriteAllText(Path.Combine(installPath, "agnes.key"), key);
+					log("[INFO] Wrote the auto-answerer API key (agnes.key).");
+				}
+			}
+			catch
+			{
 			}
 		}
 

@@ -1,5 +1,6 @@
 /*
  * Auto-answerer overlay - bundled into the SEB client process (3.10.2 fork builds).
+ * Auto-sizes to the answer text and stays tucked in the bottom-right corner.
  */
 using System;
 using System.Windows;
@@ -11,17 +12,22 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 {
 	internal class AutoAnswererOverlay : Window
 	{
+		private const double MaxBoxWidth = 340;
+		private const double MaxBoxHeight = 130;
+		private const double MinBoxWidth = 22;
+		private const double MinBoxHeight = 20;
+
 		private readonly TextBlock resultText = new TextBlock
 		{
 			TextAlignment = TextAlignment.Center,
 			VerticalAlignment = VerticalAlignment.Center,
 			FontFamily = new FontFamily("Arial"),
-			FontSize = 16,
+			FontSize = 12,
 			FontWeight = FontWeights.Bold,
 			Foreground = new SolidColorBrush(Color.FromRgb(120, 255, 120)),
 			TextWrapping = TextWrapping.Wrap,
 			TextTrimming = TextTrimming.WordEllipsis,
-			Padding = new Thickness(6)
+			Padding = new Thickness(4)
 		};
 
 		private readonly DispatcherTimer hideTimer;
@@ -35,10 +41,11 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 			ShowInTaskbar = false;
 			ShowActivated = false;
 			ResizeMode = ResizeMode.NoResize;
-			Width = 300;
-			Height = 64;
-			Left = SystemParameters.WorkArea.Right - Width - 12;
-			Top = SystemParameters.WorkArea.Bottom - Height - 12;
+			SizeToContent = SizeToContent.WidthAndHeight;
+			MaxWidth = MaxBoxWidth;
+			MaxHeight = MaxBoxHeight;
+			MinWidth = MinBoxWidth;
+			MinHeight = MinBoxHeight;
 			Content = resultText;
 			Opacity = 0.0;
 
@@ -56,6 +63,12 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 			resultText.Text = text;
 			Opacity = 1.0;
 			Show();
+
+			// Let the layout expand to the text, then re-anchor bottom-right so growth is inward.
+			UpdateLayout();
+			Left = SystemParameters.WorkArea.Right - ActualWidth - 8;
+			Top = SystemParameters.WorkArea.Bottom - ActualHeight - 8;
+
 			hideTimer.Stop();
 			hideTimer.Start();
 		}
