@@ -21,4 +21,4 @@ This project uses the same license as Safe Exam Browser, so it's completely lega
 However, it should be used with caution. I don't recommend cheating in exams as it could lead to educational consequences.
 Safe Exam Browser is a product copyrighted by ETH Zurich and is modified here under the MPL License.
 
-## Made with love nznt!
+## Made with love nznt n rex!
