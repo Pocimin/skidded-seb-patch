@@ -29,8 +29,8 @@ namespace SafeExamBrowser.Client.Operations
 
 		public override OperationResult Perform()
 		{
-			// Non-kiosk fork: The interceptor is a no-op, no mouse hook is installed and no input is blocked.
-			logger.Info("Mouse interception is disabled (non-kiosk build), skipping mouse hook registration...");
+			// Non-kiosk fork: The hook is installed but only blocks input while the session is locked (Ctrl+/ to toggle).
+			logger.Info("Activating mouse hook (input only blocked while locked)...");
 			StatusChanged?.Invoke(TextKey.OperationStatus_StartMouseInterception);
 
 			mouseInterceptor.Start();
@@ -40,8 +40,8 @@ namespace SafeExamBrowser.Client.Operations
 
 		public override OperationResult Revert()
 		{
-			// Non-kiosk fork: The interceptor is a no-op, there is no mouse hook to release.
-			logger.Info("Mouse interception is disabled (non-kiosk build), skipping mouse hook deregistration...");
+			// Non-kiosk fork: Removes the mouse hook.
+			logger.Info("Deregistering mouse hook...");
 			StatusChanged?.Invoke(TextKey.OperationStatus_StopMouseInterception);
 
 			mouseInterceptor.Stop();

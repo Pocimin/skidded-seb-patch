@@ -9,43 +9,70 @@
 using System;
 using SafeExamBrowser.Logging.Contracts;
 using SafeExamBrowser.Monitoring.Contracts.Mouse;
+using SafeExamBrowser.WindowsApi.Contracts;
+using SafeExamBrowser.WindowsApi.Contracts.Events;
 
 namespace SafeExamBrowser.Monitoring.Mouse
 {
 	/// <summary>
-	/// Non-kiosk fork: The mouse interceptor no longer installs a low-level mouse hook (WH_MOUSE_LL) and therefore
-	/// does not intercept, suppress or modify any mouse input. Right, middle and auxiliary mouse buttons behave
-	/// exactly as the operating system and the hosted browser define it, like in any other desktop application.
+	/// Non-kiosk fork: While the session is unlocked, no mouse input is intercepted or blocked - right, middle and
+	/// auxiliary mouse buttons behave exactly as the operating system and the hosted browser define. The shared
+	/// <see cref="InputLockState"/> is only honored while it is locked (toggled with <c>Ctrl</c>+<c>/</c>): the right,
+	/// middle and auxiliary mouse buttons are then suppressed, reproducing the behavior of the original, unpatched build.
 	/// </summary>
 	public class MouseInterceptor : IMouseInterceptor
 	{
+		private Guid? hookId;
 		private readonly ILogger logger;
+		private readonly INativeMethods nativeMethods;
 
-		/// <summary>
-		/// Note: The former <c>INativeMethods</c> and <c>MouseSettings</c> constructor parameters have been removed,
-		/// as no mouse hook is registered anymore. The <c>MouseSettings</c> (AllowRightButton, AllowMiddleButton, ...)
-		/// are retained in the configuration model for compatibility with existing configuration files, but they have
-		/// no effect in this build.
-		/// </summary>
-		public MouseInterceptor(ILogger logger)
+		public MouseInterceptor(ILogger logger, INativeMethods nativeMethods)
 		{
 			this.logger = logger;
+			this.nativeMethods = nativeMethods;
 		}
 
 		/// <summary>
-		/// No-op: No system-wide mouse hook is installed. Mouse input is never intercepted or blocked.
+		/// Registers a low-level mouse hook so input can be blocked the moment the session is locked. While unlocked, the
+		/// hook never blocks any input.
 		/// </summary>
 		public void Start()
 		{
-			logger.Info("Mouse interception is disabled in this non-kiosk build. No mouse hook will be registered.");
+			hookId = nativeMethods.RegisterMouseHook(MouseHookCallback);
+			logger.Info("Mouse hook registered - input is only blocked while locked (Ctrl+/ to toggle).");
 		}
 
 		/// <summary>
-		/// No-op: There is no mouse hook to release.
+		/// Removes the low-level mouse hook.
 		/// </summary>
 		public void Stop()
 		{
-			logger.Info("Mouse interception is disabled in this non-kiosk build. Nothing to stop.");
+			if (hookId.HasValue)
+			{
+				nativeMethods.DeregisterMouseHook(hookId.Value);
+				hookId = null;
+			}
+		}
+
+		private bool MouseHookCallback(MouseButton button, MouseButtonState state, MouseInformation info)
+		{
+			if (!InputLockState.IsLocked)
+			{
+				return false;
+			}
+
+			var block = false;
+
+			block |= button == MouseButton.Auxiliary;
+			block |= button == MouseButton.Middle;
+			block |= button == MouseButton.Right;
+
+			if (block)
+			{
+				logger.Info($"Blocked {button.ToString().ToLower()} mouse button when {state.ToString().ToLower()}.");
+			}
+
+			return block;
 		}
 	}
 }

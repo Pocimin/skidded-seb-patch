@@ -9,6 +9,7 @@
 using System;
 using System.ComponentModel;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -20,6 +21,7 @@ using SafeExamBrowser.Browser.Contracts.Events;
 using SafeExamBrowser.Core.Contracts.Resources.Icons;
 using SafeExamBrowser.I18n.Contracts;
 using SafeExamBrowser.Logging.Contracts;
+using SafeExamBrowser.Monitoring;
 using SafeExamBrowser.Settings.Browser;
 using SafeExamBrowser.UserInterface.Contracts;
 using SafeExamBrowser.UserInterface.Contracts.Browser;
@@ -35,6 +37,21 @@ namespace SafeExamBrowser.UserInterface.Desktop.Windows
 	internal partial class BrowserWindow : Window, IBrowserWindow
 	{
 		private const string CLEAR_FIND_TERM = "thisisahacktoclearthesearchresultsasitappearsthatthereisnosuchfunctionalityincef";
+
+		private const uint MF_BYCOMMAND = 0x0;
+		private const uint MF_ENABLED = 0x0;
+		private const uint MF_GRAYED = 0x1;
+		private const uint SC_CLOSE = 0xF060;
+		private const uint SC_MINIMIZE = 0xF020;
+		private const uint SC_RESTORE = 0xF120;
+
+		private const int GWL_STYLE = -16;
+		private const int WS_MINIMIZEBOX = 0x20000;
+		private const int WS_MAXIMIZEBOX = 0x10000;
+		private const uint SWP_FRAMECHANGED = 0x0020;
+		private const uint SWP_NOMOVE = 0x0002;
+		private const uint SWP_NOSIZE = 0x0001;
+		private const uint SWP_NOZORDER = 0x0004;
 
 		private readonly bool isMainWindow;
 		private readonly BrowserSettings settings;
@@ -353,8 +370,88 @@ namespace SafeExamBrowser.UserInterface.Desktop.Windows
 			if (isMainWindow)
 			{
 				this.DisableCloseButton();
+				InputLockState.LockStateChanged += InputLockState_LockStateChanged;
+				ApplyLockState();
 			}
 		}
+
+		private void InputLockState_LockStateChanged(bool locked)
+		{
+			Dispatcher.BeginInvoke((Action) ApplyLockState);
+		}
+
+		private void ApplyLockState()
+		{
+			var locked = InputLockState.IsLocked;
+
+			// Non-kiosk fork: while locked, only the refresh button remains - the home (Google) and the back/forward
+			// navigation buttons are hidden, and the minimize, restore-down and close (system) buttons are disabled so
+			// the browser cannot be minimized, restored down or closed - reproducing the behavior of the original build.
+			HomeButton.Visibility = !locked && WindowSettings.ShowHomeButton ? Visibility.Visible : Visibility.Collapsed;
+			BackwardButton.Visibility = !locked && WindowSettings.AllowBackwardNavigation ? Visibility.Visible : Visibility.Collapsed;
+			ForwardButton.Visibility = !locked && WindowSettings.AllowForwardNavigation ? Visibility.Visible : Visibility.Collapsed;
+
+			if (locked)
+			{
+				DisableSystemMenuCommands();
+			}
+			else
+			{
+				EnableSystemMenuCommands();
+			}
+		}
+
+		private void DisableSystemMenuCommands()
+		{
+			var systemMenu = GetSystemMenu(Handle, false);
+
+			if (systemMenu != IntPtr.Zero)
+			{
+				EnableMenuItem(systemMenu, SC_MINIMIZE, MF_BYCOMMAND | MF_GRAYED);
+				EnableMenuItem(systemMenu, SC_RESTORE, MF_BYCOMMAND | MF_GRAYED);
+				EnableMenuItem(systemMenu, SC_CLOSE, MF_BYCOMMAND | MF_GRAYED);
+			}
+
+			var helper = new WindowInteropHelper(this);
+			var style = GetWindowLong(helper.Handle, GWL_STYLE);
+
+			// Remove the minimize and maximize/restore style bits so the corresponding title bar buttons disappear.
+			SetWindowLong(helper.Handle, GWL_STYLE, style & ~WS_MINIMIZEBOX & ~WS_MAXIMIZEBOX);
+			SetWindowPos(helper.Handle, IntPtr.Zero, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);
+		}
+
+		private void EnableSystemMenuCommands()
+		{
+			var systemMenu = GetSystemMenu(Handle, false);
+
+			if (systemMenu != IntPtr.Zero)
+			{
+				EnableMenuItem(systemMenu, SC_MINIMIZE, MF_BYCOMMAND | MF_ENABLED);
+				EnableMenuItem(systemMenu, SC_RESTORE, MF_BYCOMMAND | MF_ENABLED);
+			}
+
+			var helper = new WindowInteropHelper(this);
+			var style = GetWindowLong(helper.Handle, GWL_STYLE);
+
+			SetWindowLong(helper.Handle, GWL_STYLE, style | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
+			SetWindowPos(helper.Handle, IntPtr.Zero, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);
+		}
+
+		[DllImport("user32.dll")]
+		private static extern IntPtr GetSystemMenu(IntPtr hWnd, bool bRevert);
+
+		[DllImport("user32.dll")]
+		private static extern bool EnableMenuItem(IntPtr hMenu, uint uIDEnableItem, uint uEnable);
+
+		[DllImport("user32.dll")]
+		private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+		[DllImport("user32.dll")]
+		private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+
+		[DllImport("user32.dll")]
+		[return: MarshalAs(UnmanagedType.Bool)]
+		private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
 		private void FindbarCloseButton_Click(object sender, RoutedEventArgs e)
 		{
@@ -438,7 +535,11 @@ namespace SafeExamBrowser.UserInterface.Desktop.Windows
 		private void RegisterEvents()
 		{
 			BackwardButton.Click += (o, args) => BackwardNavigationRequested?.Invoke();
-			Closed += (o, args) => closed?.Invoke();
+			Closed += (o, args) =>
+			{
+				InputLockState.LockStateChanged -= InputLockState_LockStateChanged;
+				closed?.Invoke();
+			};
 			Closing += BrowserWindow_Closing;
 			DeveloperConsoleButton.Click += (o, args) => DeveloperConsoleRequested?.Invoke();
 			DownloadsButton.Click += (o, args) => DownloadsPopup.IsOpen = !DownloadsPopup.IsOpen;

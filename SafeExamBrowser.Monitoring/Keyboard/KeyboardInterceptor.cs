@@ -9,44 +9,106 @@
 using System;
 using SafeExamBrowser.Logging.Contracts;
 using SafeExamBrowser.Monitoring.Contracts.Keyboard;
+using SafeExamBrowser.WindowsApi.Contracts;
+using SafeExamBrowser.WindowsApi.Contracts.Events;
 
 namespace SafeExamBrowser.Monitoring.Keyboard
 {
 	/// <summary>
-	/// Non-kiosk fork: The keyboard interceptor no longer installs a low-level keyboard hook (WH_KEYBOARD_LL) and
-	/// therefore does not intercept, suppress or modify any keyboard input. All key combinations - including system
-	/// shortcuts such as Alt+F4, Alt+Tab, the Windows key, Esc, the function keys and Ctrl+C/V/X - are handled
-	/// exclusively by the operating system, exactly as in any other desktop application.
+	/// Non-kiosk fork: The keyboard interceptor is normally inactive - while the session is unlocked it registers no hook
+	/// and blocks nothing, so all system shortcuts are handled by the operating system (as in any normal desktop
+	/// application). Pressing <c>Ctrl</c>+<c>/</c> while SEB is running toggles the shared <see cref="InputLockState"/>.
+	/// While locked, a low-level keyboard hook is installed and the shortcuts that upstream SEB would block (Alt+Tab,
+	/// Alt+F4, the Windows key, Esc, F1-F12, PrintScreen, Ctrl+C/V/X, Ctrl+Esc, injected events) are suppressed again -
+	/// reproducing the behavior of the original, unpatched build.
 	/// </summary>
 	public class KeyboardInterceptor : IKeyboardInterceptor
 	{
-		private readonly ILogger logger;
+		private const int Oem2KeyCode = 0xBF;
 
-		/// <summary>
-		/// Note: The former <c>INativeMethods</c> and <c>KeyboardSettings</c> constructor parameters have been removed,
-		/// as no keyboard hook is registered anymore. The <c>KeyboardSettings</c> (AllowEsc, AllowAltF4, AllowSystemKey,
-		/// ...) are retained in the configuration model for compatibility with existing configuration files, but they
-		/// have no effect in this build.
-		/// </summary>
-		public KeyboardInterceptor(ILogger logger)
+		private Guid? hookId;
+		private readonly ILogger logger;
+		private readonly INativeMethods nativeMethods;
+
+		public KeyboardInterceptor(ILogger logger, INativeMethods nativeMethods)
 		{
 			this.logger = logger;
+			this.nativeMethods = nativeMethods;
 		}
 
 		/// <summary>
-		/// No-op: No system-wide keyboard hook is installed. Keyboard input is never intercepted or blocked.
+		/// Registers a low-level keyboard hook. The hook is always installed so that the <c>Ctrl</c>+<c>/</c> toggle can be
+		/// detected - however, while the session is unlocked the hook never blocks any input.
 		/// </summary>
 		public void Start()
 		{
-			logger.Info("Keyboard interception is disabled in this non-kiosk build. No keyboard hook will be registered.");
+			hookId = nativeMethods.RegisterKeyboardHook(KeyboardHookCallback);
+			logger.Info($"Keyboard hook registered. Input is currently {(InputLockState.IsLocked ? "locked" : "unlocked")} - press Ctrl+/ to toggle.");
 		}
 
 		/// <summary>
-		/// No-op: There is no keyboard hook to release.
+		/// Removes the low-level keyboard hook.
 		/// </summary>
 		public void Stop()
 		{
-			logger.Info("Keyboard interception is disabled in this non-kiosk build. Nothing to stop.");
+			if (hookId.HasValue)
+			{
+				nativeMethods.DeregisterKeyboardHook(hookId.Value);
+				hookId = null;
+			}
+		}
+
+		private bool KeyboardHookCallback(int keyCode, KeyModifier modifier, KeyState state)
+		{
+			if (state == KeyState.Pressed
+				&& modifier.HasFlag(KeyModifier.Ctrl)
+				&& modifier.HasFlag(KeyModifier.Alt) == false
+				&& keyCode == Oem2KeyCode)
+			{
+				var locked = InputLockState.Toggle();
+				logger.Info($"Ctrl+/ pressed - input {(locked ? "locked (original behavior)" : "unlocked (patched behavior)")}.");
+
+				return true;
+			}
+
+			if (!InputLockState.IsLocked)
+			{
+				return false;
+			}
+
+			var block = false;
+
+			block |= keyCode == 0x5D;                            // Apps.
+			block |= keyCode == 0x1B && modifier == KeyModifier.None;   // Esc.
+			block |= keyCode >= 0x70 && keyCode <= 0x7B;                   // F1 - F12.
+			block |= keyCode == 0x5B;                            // Left Windows.
+			block |= keyCode == 0x5C;                            // Right Windows.
+			block |= keyCode == 0x2C;                            // PrintScreen.
+
+			block |= modifier.HasFlag(KeyModifier.Alt) && keyCode == 0x1B;   // Alt+Esc.
+			block |= modifier.HasFlag(KeyModifier.Alt) && keyCode == 0x73;   // Alt+F4.
+			block |= modifier.HasFlag(KeyModifier.Alt) && keyCode == 0x20;   // Alt+Space.
+			block |= modifier.HasFlag(KeyModifier.Alt) && keyCode == 0x09;   // Alt+Tab.
+
+			block |= modifier.HasFlag(KeyModifier.Ctrl) && keyCode == 0x43;  // Ctrl+C.
+			block |= modifier.HasFlag(KeyModifier.Ctrl) && keyCode == 0x1B;  // Ctrl+Esc.
+			block |= modifier.HasFlag(KeyModifier.Ctrl) && keyCode == 0x56;  // Ctrl+V.
+			block |= modifier.HasFlag(KeyModifier.Ctrl) && keyCode == 0x58;  // Ctrl+X.
+
+			block |= modifier.HasFlag(KeyModifier.Injected);
+
+			if (block)
+			{
+				Log(keyCode, modifier, state);
+			}
+
+			return block;
+		}
+
+		private void Log(int keyCode, KeyModifier modifier, KeyState state)
+		{
+			var hex = "0x" + keyCode.ToString("X2");
+			logger.Info($"Blocked key {hex} ({keyCode}) when {state.ToString().ToLower()}.");
 		}
 	}
 }

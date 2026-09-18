@@ -305,9 +305,9 @@ namespace SafeExamBrowser.Client
 
 		private IOperation BuildKeyboardInterceptorOperation()
 		{
-			// Non-kiosk fork: The interceptor no longer takes native methods or keyboard settings, as no keyboard
-			// hook is registered anymore.
-			var keyboardInterceptor = new KeyboardInterceptor(ModuleLogger(nameof(KeyboardInterceptor)));
+			// Non-kiosk fork: The interceptor registers a keyboard hook that is only active while the session is
+			// locked (toggled with Ctrl+/). While unlocked it blocks nothing.
+			var keyboardInterceptor = new KeyboardInterceptor(ModuleLogger(nameof(KeyboardInterceptor)), nativeMethods);
 			var operation = new KeyboardInterceptorOperation(context, keyboardInterceptor, logger);
 
 			return operation;
@@ -315,9 +315,9 @@ namespace SafeExamBrowser.Client
 
 		private IOperation BuildMouseInterceptorOperation()
 		{
-			// Non-kiosk fork: The interceptor no longer takes native methods or mouse settings, as no mouse hook
-			// is registered anymore.
-			var mouseInterceptor = new MouseInterceptor(ModuleLogger(nameof(MouseInterceptor)));
+			// Non-kiosk fork: The interceptor registers a mouse hook that is only active while the session is
+			// locked (toggled with Ctrl+/). While unlocked it blocks nothing.
+			var mouseInterceptor = new MouseInterceptor(ModuleLogger(nameof(MouseInterceptor)), nativeMethods);
 			var operation = new MouseInterceptorOperation(context, logger, mouseInterceptor);
 
 			return operation;

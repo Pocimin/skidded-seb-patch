@@ -29,8 +29,8 @@ namespace SafeExamBrowser.Client.Operations
 
 		public override OperationResult Perform()
 		{
-			// Non-kiosk fork: The interceptor is a no-op, no keyboard hook is installed and no input is blocked.
-			logger.Info("Keyboard interception is disabled (non-kiosk build), skipping keyboard hook registration...");
+			// Non-kiosk fork: The hook is installed but only blocks input while the session is locked (Ctrl+/ to toggle).
+			logger.Info("Activating keyboard hook (input only blocked while locked)...");
 			StatusChanged?.Invoke(TextKey.OperationStatus_StartKeyboardInterception);
 
 			keyboardInterceptor.Start();
@@ -40,8 +40,8 @@ namespace SafeExamBrowser.Client.Operations
 
 		public override OperationResult Revert()
 		{
-			// Non-kiosk fork: The interceptor is a no-op, there is no keyboard hook to release.
-			logger.Info("Keyboard interception is disabled (non-kiosk build), skipping keyboard hook deregistration...");
+			// Non-kiosk fork: Removes the keyboard hook.
+			logger.Info("Deregistering keyboard hook...");
 			StatusChanged?.Invoke(TextKey.OperationStatus_StopKeyboardInterception);
 
 			keyboardInterceptor.Stop();
