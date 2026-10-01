@@ -134,12 +134,27 @@ namespace patch_seb
 
 		public static DateTime? Expiry(Dictionary<string, object> response)
 		{
-			if (response != null && response.ContainsKey("expiresAt") && response["expiresAt"] != null)
+			if (response == null || !response.ContainsKey("expiresAt") || response["expiresAt"] == null)
 			{
-				return DateTime.TryParse(response["expiresAt"].ToString(), out var parsed) ? (DateTime?)parsed : null;
+				return null;
 			}
 
-			return null;
+			var raw = response["expiresAt"].ToString().Trim();
+			long ms;
+
+			if (long.TryParse(raw, out ms))
+			{
+				try
+				{
+					return DateTimeOffset.FromUnixTimeMilliseconds(ms).UtcDateTime;
+				}
+				catch
+				{
+					return null;
+				}
+			}
+
+			return DateTime.TryParse(raw, out var parsed) ? (DateTime?)parsed : null;
 		}
 
 		public static void SaveState(string key, string hwid, DateTime expiresAt)
@@ -307,11 +322,17 @@ namespace patch_seb
 			return value.Replace("\\", "\\\\").Replace("\"", "\\\"");
 		}
 
-		public static string SelfTest()
+		public static string SelfTest(string keyOverride = null)
 		{
 			var sb = new StringBuilder();
 			var hwid = Hwid();
-			var testKey = Environment.GetEnvironmentVariable("SEBPATCH_TEST_KEY");
+			var testKey = keyOverride;
+
+			if (string.IsNullOrEmpty(testKey))
+			{
+				testKey = Environment.GetEnvironmentVariable("SEBPATCH_TEST_KEY");
+			}
+
 			if (string.IsNullOrEmpty(testKey))
 			{
 				testKey = "TESTOK";

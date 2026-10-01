@@ -28,7 +28,8 @@ namespace patch_seb
 			if (args.Length >= 2 && string.Equals(args[0], "--lic-self-test", StringComparison.OrdinalIgnoreCase))
 			{
 				var reportPath = args[1];
-				var report = LicenseClient.SelfTest();
+				var overrideKey = args.Length >= 3 ? args[2] : Environment.GetEnvironmentVariable("SEBPATCH_TEST_KEY");
+				var report = LicenseClient.SelfTest(overrideKey);
 				System.IO.File.WriteAllText(reportPath, report);
 				Environment.Exit(0);
 			}
