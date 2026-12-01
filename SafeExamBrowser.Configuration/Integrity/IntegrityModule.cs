@@ -170,7 +170,7 @@ namespace SafeExamBrowser.Configuration.Integrity
 			return browserExamKey != default;
 		}
 
-		public bool TryVerifyCodeSignature(out bool isValid)
+		public bool TryVerifyApplicationIntegrity(out bool isValid)
 		{
 			var success = false;
 
@@ -178,7 +178,7 @@ namespace SafeExamBrowser.Configuration.Integrity
 
 			try
 			{
-				//isValid = Native.VerifyCodeSignature();
+				//isValid = Native.VerifyApplicationIntegrity();
 				isValid = true;
 				success = true;
 			}
@@ -194,16 +194,21 @@ namespace SafeExamBrowser.Configuration.Integrity
 			return success;
 		}
 
-		public bool TryVerifyRuntimeIntegrity(out bool isValid)
+		public bool TryVerifyRuntimeIntegrity(out RuntimeIntegrityViolation violations)
 		{
 			var success = false;
 
-			isValid = default;
+			violations = default;
 
 			try
 			{
-				//isValid = Native.VerifyRuntimeIntegrity();
-				isValid = true;
+				//var behaviorValid = Native.VerifyRuntimeBehavior(out var details);
+				//var componentsValid = Native.VerifyRuntimeComponents(out var data, out var count);
+
+				//LogRuntimeBehaviorViolation(details);
+				//LogRuntimeComponentsViolation(data, count);
+
+				violations = RuntimeIntegrityViolation.None;
 				success = true;
 			}
 			catch (DllNotFoundException)
@@ -239,6 +244,35 @@ namespace SafeExamBrowser.Configuration.Integrity
 			return success;
 		}
 
+		private void LogRuntimeBehaviorViolation(IntPtr details)
+		{
+			if (details != IntPtr.Zero)
+			{
+				var raw = Marshal.PtrToStringBSTR(details);
+				var item = string.Join(" ", raw.ToCharArray().Select(c => Convert.ToInt32(c)));
+
+				logger.Warn($"Runtime Behavior Violation: {item}");
+
+				Marshal.FreeBSTR(details);
+			}
+		}
+
+		private void LogRuntimeComponentsViolation(IntPtr data, int count)
+		{
+			for (var index = 0; index < count; index++)
+			{
+				var pointer = Marshal.ReadIntPtr(data, index * IntPtr.Size);
+				var raw = Marshal.PtrToStringBSTR(pointer);
+				var item = string.Join(" ", raw.ToCharArray().Select(c => Convert.ToInt32(c)));
+
+				logger.Warn($"Runtime Component Violation #{index}: {item}");
+
+				Marshal.FreeBSTR(pointer);
+			}
+
+			Marshal.FreeCoTaskMem(data);
+		}
+
 		private bool TryReadSessionCache(out IList<(string configurationKey, string startUrl)> sessions)
 		{
 			var success = false;
@@ -254,9 +288,7 @@ namespace SafeExamBrowser.Configuration.Integrity
 					using (var stream = new CryptoStream(file, aes.CreateDecryptor(SESSION_DATA_KEY, SESSION_DATA_IV), CryptoStreamMode.Read))
 					using (var reader = new StreamReader(stream))
 					{
-						var line = reader.ReadLine();
-
-						if (line != default)
+						for (var line = reader.ReadLine(); line != default; line = reader.ReadLine())
 						{
 							var session = line.Split(new string[] { SESSION_DATA_SEPARATOR }, StringSplitOptions.None);
 							var configurationKey = session[0];
@@ -333,10 +365,13 @@ namespace SafeExamBrowser.Configuration.Integrity
 			internal static extern bool IsVirtualMachine(out IntPtr manufacturer, out int probability);
 
 			[DllImport(DLL_NAME, CallingConvention = CallingConvention.Cdecl)]
-			internal static extern bool VerifyCodeSignature();
+			internal static extern bool VerifyApplicationIntegrity();
 
 			[DllImport(DLL_NAME, CallingConvention = CallingConvention.Cdecl)]
-			internal static extern bool VerifyRuntimeIntegrity();
+			internal static extern bool VerifyRuntimeBehavior(out IntPtr details);
+
+			[DllImport(DLL_NAME, CallingConvention = CallingConvention.Cdecl)]
+			internal static extern bool VerifyRuntimeComponents(out IntPtr data, out int count);
 		}
 	}
 }

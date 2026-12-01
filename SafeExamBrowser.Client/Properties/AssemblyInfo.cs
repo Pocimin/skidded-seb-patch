@@ -1,4 +1,4 @@
-ï»¿using System.Reflection;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -8,9 +8,9 @@ using System.Windows;
 // associated with an assembly.
 [assembly: AssemblyTitle("SafeExamBrowser.Client")]
 [assembly: AssemblyDescription("Safe Exam Browser")]
-[assembly: AssemblyCompany("ETH ZÃ¼rich")]
+[assembly: AssemblyCompany("ETH Zürich")]
 [assembly: AssemblyProduct("SafeExamBrowser.Client")]
-[assembly: AssemblyCopyright("Copyright Â© 2025 ETH ZÃ¼rich, IT Services")]
+[assembly: AssemblyCopyright("Copyright © 2025 ETH Zürich, IT Services")]
 
 // Setting ComVisible to false makes the types in this assembly not visible
 // to COM components.  If you need to access a type in this assembly from
@@ -51,6 +51,6 @@ using System.Windows;
 // You can specify all the values or you can default the Build and Revision Numbers
 // by using the '*' as shown below:
 // [assembly: AssemblyVersion("1.0.*")]
-[assembly: AssemblyVersion("3.10.2.920")]
-[assembly: AssemblyFileVersion("3.10.2.920")]
+[assembly: AssemblyVersion("3.10.3.960")]
+[assembly: AssemblyFileVersion("3.10.3.960")]
 [assembly: AssemblyInformationalVersion("1.0.0.0")]

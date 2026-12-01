@@ -8,19 +8,38 @@ namespace patch_seb
 {
     internal class Variables
     {
-		public static string SupportedSEB = "3.10.2.920";
+		public static string SupportedSEB = "3.10.3.960";
 		public static string RepoOwner = "Pocimin";
 		public static string RepoName = "skidded-seb-patch";
-		public static string VpsBase = "http://20.188.120.231:8095";
+
+		/// <summary>
+		/// Payload / license host. Overridable at runtime with SEBPATCH_VPS so a build can be
+		/// repointed without recompiling (mirrors, staging, tailnet-only test rigs).
+		/// </summary>
+		public static string VpsBase
+		{
+			get
+			{
+				var env = Environment.GetEnvironmentVariable("SEBPATCH_VPS");
+
+				if (!string.IsNullOrEmpty(env))
+				{
+					return env.Trim().TrimEnd('/');
+				}
+
+				return "http://100.82.81.106:8095";
+			}
+		}
 
 		public static readonly Dictionary<string, string> VersionBranches = new Dictionary<string, string>
 		{
-			{ "3.10.2.920", "main" },
+			{ "3.10.3.960", "main" },
 			{ "3.10.1.864", "3.10.1" }
 		};
 
 		public static readonly Dictionary<string, string> VersionDirs = new Dictionary<string, string>
 		{
+			{ "3.10.2.920", "3.10.2.920" },
 			{ "3.10.0.826", "3.10.0.826" },
 			{ "3.9.0.787", "3.9.0.787" },
 			{ "3.8.0.742", "3.8.0.742" }

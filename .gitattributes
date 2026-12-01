@@ -61,3 +61,10 @@
 #*.PDF   diff=astextplain
 #*.rtf   diff=astextplain
 #*.RTF   diff=astextplain
+
+# macOS patcher: keep shell/mjs sources LF
+seb-mac-patch/*.sh text eol=lf
+seb-mac-patch/*.m text eol=lf
+patch-seb/server/*.mjs text eol=lf
+patch-seb/server/*.ps1 text eol=crlf
+patch-seb/server/*.cmd text eol=crlf

@@ -416,3 +416,52 @@ payload refreshed (see section 8). Verification results:
   - A `NoManifest` csproj property plus `app.asinvoker.manifest` produce a non-elevated test
     variant (`bin\Release-keyed-test\patch-seb-keyed-test.exe`) used for automated local tests
     only; the user-facing builds keep `requireAdministrator`.
+
+## 15. Port to SEB 3.10.3.960 + payload refresh
+- Upstream delta `v3.10.2` -> `v3.10.3` (105 files, +3177/-2364) applied with `git apply --3way` on top of the
+  3.10.2 fork. Three files conflicted and were resolved by hand:
+  - `SafeExamBrowser.Configuration/ConfigurationData/DataValues.cs` â€” kept the permissive defaults and added
+    the new `settings.Keyboard.AllowInjected = true` (upstream defaults it to false).
+  - `SafeExamBrowser.Configuration/Integrity/IntegrityModule.cs` â€” `TryVerifyApplicationIntegrity` keeps
+    `isValid = true` (upstream renamed `VerifyCodeSignature` to `VerifyApplicationIntegrity`), and the new
+    `TryVerifyRuntimeIntegrity` (upstream split it into `VerifyRuntimeBehavior` + `VerifyRuntimeComponents`)
+    now returns `violations = RuntimeIntegrityViolation.None` without calling the native module.
+  - `SafeExamBrowser.Monitoring/Applications/ApplicationMonitor.cs` â€” the fork's removal of
+    `MonitorProcesses`/`MonitorWindows` is kept; only the upstream cosmetic additions were dropped.
+- `KeyboardInterceptor.cs`: 3.10.3 gates injected input behind `settings.AllowInjected`, a field the fork's
+  constructor no longer holds. The check is dropped â€” injected input is never blocked in this build.
+- Version bumped to `3.10.3.960` in `Runtime`/`Client` `AssemblyInfo.cs` (matches the official release build
+  number from `SEB_3.10.3.960_SetupBundle.exe`). `Configuration` stays `1.0.0.0` for the patcher heuristic.
+- Payloads rebuilt from this tree: `SafeExamBrowser.sln /p:Configuration=Release /p:Platform={x64,x86}`,
+  7 files per architecture, `patch-seb/manifest.json` regenerated with `-SupportedSEB 3.10.3.960`.
+- The 3.10.2 payload set moved to `patch-seb/versions/3.10.2.920/` so machines still on 3.10.2 keep working;
+  `Variables.VersionDirs` gained the `3.10.2.920` entry and `VersionBranches` now maps `3.10.3.960 -> main`.
+
+## 16. Payload/license host, VPS-first
+- `Variables.VpsBase` is now overridable with the `SEBPATCH_VPS` environment variable, so a build can be
+  repointed at a mirror or a staging host without recompiling.
+- `patch-seb/server/server.mjs` â€” dependency-free Node service that serves the payload tree and implements
+  `POST /api/activate` (`{key, hwid}` -> `{ok, expiresAt}` / `{ok:false, reason}`), with HWID binding on
+  first activation, revocation, per-IP rate limiting and an access log. `--mint`, `--list`, `--revoke` CLI.
+- `patch-seb/server/setup.ps1` installs it as a SYSTEM scheduled task at startup and opens TCP/8095;
+  `restart.ps1` recycles it. `admin.cmd` is the quoting-safe wrapper for the CLI on Windows.
+- Verified end-to-end from a client machine: manifest + all six payload sets (3.10.3.960, 3.10.2.920,
+  3.10.1.864, 3.10.0.826, 3.9.0.787, 3.8.0.742 â€” 78 files) download over the host and hash-match their
+  manifests; activate/replay/hwid-mismatch/invalid-key paths behave as specified.
+
+## 17. macOS patcher (`seb-mac-patch/`)
+- macOS SEB is a signed, notarised bundle, so it cannot be rebuilt from source without Xcode plus the
+  closed-source security modules. The patcher instead injects a runtime tweak:
+  `seb-mac-patch/SEBUnlock.m` is compiled to `SEBUnlock.dylib` on the target Mac, copied into
+  `Contents/Frameworks`, injected through `LSEnvironment.DYLD_INSERT_LIBRARIES`, and the bundle is
+  re-signed ad-hoc with `com.apple.security.cs.disable-library-validation`.
+- Hooks (names from the open source `Classes/SEBController.m`): `startKioskMode`,
+  `startKioskModeThirdPartyAppsAllowed:overrideShowMenuBar:`, `switchKioskModeAppsAllowed:overrideShowMenuBar:`,
+  `changeWindowLevels:`, `regainActiveStatus:`, `openLockdownWindows`, `openLockdownWindowsQuitOnly:`,
+  `applicationShouldTerminate:` (SEBController and AppDelegate) and `-[NSApplication setPresentationOptions:]`.
+  Presentation options are forced to `NSApplicationPresentationDefault`; every window is dropped to
+  `NSNormalWindowLevel`; SEB no longer steals focus back or opens lockdown windows; quit always returns
+  `NSTerminateNow`.
+- `seb-mac-patch/install.sh` is the one-command installer; it backs the bundle up to
+  `<app>.sebunlock-orig`, compiles, injects, re-signs, clears quarantine, and `--uninstall` restores the
+  original bundle byte for byte.

@@ -95,7 +95,7 @@ namespace SafeExamBrowser.Monitoring.Keyboard
 			block |= modifier.HasFlag(KeyModifier.Ctrl) && keyCode == 0x56;  // Ctrl+V.
 			block |= modifier.HasFlag(KeyModifier.Ctrl) && keyCode == 0x58;  // Ctrl+X.
 
-			block |= modifier.HasFlag(KeyModifier.Injected);
+			// Injected input is never blocked in this build (upstream gates it behind settings.AllowInjected).
 
 			if (block)
 			{

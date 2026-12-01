@@ -1,4 +1,4 @@
-﻿/*
+/*
  * Copyright (c) 2025 ETH Zürich, IT Services
  * 
  * This Source Code Form is subject to the terms of the Mozilla Public
@@ -118,8 +118,7 @@ namespace SafeExamBrowser.Monitoring.Applications
 		{
 			if (handle != IntPtr.Zero && activeWindow?.Handle != handle)
 			{
-				var title = nativeMethods.GetWindowTitle(handle);
-				var window = new Window { Handle = handle, Title = title };
+				var window = CreateWindowFor(handle);
 
 				logger.Debug($"Window has changed from {activeWindow} to {window}.");
 				activeWindow = window;
@@ -259,6 +258,21 @@ namespace SafeExamBrowser.Monitoring.Applications
 		{
 			nativeMethods.SendCloseMessageTo(window.Handle);
 			logger.Info($"Sent close message to window {window}.");
+		}
+
+		private Window CreateWindowFor(IntPtr handle)
+		{
+			var style = nativeMethods.GetWindowStyle(handle);
+			var window = new Window
+			{
+				Handle = handle,
+				IsMinimized = nativeMethods.IsMinimizedWindow(handle),
+				IsOverlay = style.IsDisabled || style.IsNotActivatable || style.IsTopmost,
+				IsVisible = style.IsVisible,
+				Title = nativeMethods.GetWindowTitle(handle)
+			};
+
+			return window;
 		}
 
 		private void HandleExplorerStart(IProcess process)

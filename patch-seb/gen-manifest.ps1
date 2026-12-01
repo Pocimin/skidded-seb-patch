@@ -1,5 +1,5 @@
 param(
-	[string]$SupportedSEB = '3.10.2.920'
+	[string]$SupportedSEB = '3.10.3.960'
 )
 
 $ErrorActionPreference = 'Stop'
