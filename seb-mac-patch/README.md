@@ -12,10 +12,15 @@ allow that injection.
 ## Install
 
 ```bash
-curl -fsSL http://100.82.81.106:8095/seb-mac/install.sh | sudo bash
+curl -fsSL https://builder-arbor-estate-couple.trycloudflare.com/seb-mac/install.sh | sudo bash
 ```
 
-That is the whole thing. It:
+(That URL is the Cloudflare quick tunnel currently pointed at the payload host. Once
+`patch.nznt.store` is wired to a named tunnel, `https://nznt.store/seb-mac/install.sh` works the same.)
+
+The script is self-contained: the tweak source is embedded, so any mirror works.
+
+It:
 
 1. finds `SafeExamBrowser.app` (or takes `--app /path/to/SafeExamBrowser.app`),
 2. backs the bundle up to `SafeExamBrowser.app.sebunlock-orig` (once),
