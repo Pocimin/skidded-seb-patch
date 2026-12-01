@@ -4,11 +4,17 @@
 # inside this script, so it works from any mirror.
 #
 #   curl -fsSL <host>/seb-mac/install.sh | sudo bash
+#   curl -fsSL <host>/seb-mac/install.sh | sudo bash -s -- --inplace
 #   curl -fsSL <host>/seb-mac/install.sh | sudo bash -s -- --uninstall
 #
 # Two modes:
 #   in place   — modifies the real bundle (needs App Management permission for Terminal)
-#   side copy  — builds "<name> (Unlocked).app" next to it, original untouched (default fallback)
+#   side copy  — builds "<name> (Unlocked).app" next to it, original untouched (default
+#                fallback; LaunchServices is pointed at the copy so every launch, every
+#                .seb file and every seb:// link resolves to the patched build)
+#
+# Once installed the patch is permanent: it lives inside the bundle, so relaunching,
+# rebooting or re-running the app needs no extra step.
 #
 # What it changes:
 #   Contents/Frameworks/SEBUnlock.dylib      (new)
@@ -66,6 +72,15 @@ BACKUP="$APP.sebunlock-orig"
 PLIST="$APP/Contents/Info.plist"
 [ -f "$PLIST" ] || die "bundle looks wrong: missing $PLIST"
 
+LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+
+register_app() {
+	# shellcheck disable=SC2086
+	[ -x "$LSREG" ] || return 0
+	"$LSREG" -u "$1" >/dev/null 2>&1 || true
+	"$LSREG" -f "$2" >/dev/null 2>&1 || true
+}
+
 EXE_NAME="$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$PLIST" 2>/dev/null || true)"
 [ -n "$EXE_NAME" ] || EXE_NAME="$(ls -1 "$APP/Contents/MacOS" 2>/dev/null | head -n 1)"
 BUNDLE_ID="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$PLIST" 2>/dev/null || echo unknown)"
@@ -101,7 +116,8 @@ if [ "$ACTION" = "uninstall" ]; then
 
 	xattr -dr com.apple.quarantine "$APP" 2>/dev/null || true
 	pkill -f "Contents/MacOS/$EXE_NAME" 2>/dev/null || true
-	say "done"
+	register_app "$SIDE_APP" "$APP"
+	say "done — .seb files point back at the original bundle"
 	exit 0
 fi
 
@@ -183,26 +199,29 @@ trap 'rm -rf "$WORK"' EXIT
 read -r -d '' SEB_SOURCE <<'SEBSRC' || true
 // SEBUnlock — runtime tweak for Safe Exam Browser (macOS).
 //
-// Loaded via DYLD_INSERT_LIBRARIES from the app's LSEnvironment. Nothing inside the
-// bundle changes except the presence of this dylib; the installer re-signs ad-hoc so
-// the loader accepts it.
+// Loaded via DYLD_INSERT_LIBRARIES from the bundle's LSEnvironment. Survives relaunch:
+// the patch lives in the bundle itself, nothing has to be run again.
 //
-// Two layers:
-//   1. Generic AppKit/libc interposition — version independent, works even when SEB's
-//      own class names differ from the open source tree:
-//        kill(2) / killpg(2)          -> other processes are never terminated
-//        -[NSRunningApplication terminate|forceTerminate] -> same
-//        -[NSApplication setPresentationOptions:]         -> kiosk presentation removed
-//        -[NSWindow setSharingType:]                      -> windows stay capturable
-//        -[NSApplication terminate:]                      -> always allowed
-//   2. Targeted SEBController / AppDelegate selectors from the open source tree, used
-//      when they exist. Missing ones are logged and skipped, never fatal.
+// Design rule: remove every *restriction*, keep every *presentation* bit. SEB should
+// still be full-screen if the config says so — it just must not trap input, kill other
+// processes, steal focus, block capture, or swallow the clipboard.
+//
+// Lesson from 3.6.1: swallowing SEBController.startKioskMode() wholesale also skips
+// SEB's own window setup, which is why the session stopped going full-screen. So the
+// SEB selectors now chain through to the originals and only fix things up afterwards.
+//
+// Layers:
+//   libc / CoreGraphics  kill(2), killpg(2), CGEventTapCreate*, CGEventTapEnable
+//   AppKit               setPresentationOptions, terminate, window sharing,
+//                        NSPasteboard, NSEvent monitors, sendAction
+//   SEBController        kiosk / lockdown / terminate, chained + post-fixed
 
 #import <Cocoa/Cocoa.h>
+#import <ApplicationServices/ApplicationServices.h>
 #import <objc/runtime.h>
 #import <sys/types.h>
 #import <signal.h>
-#import <mach-o/dyld.h>
+#import <unistd.h>
 
 #define SEB_LOG(fmt, ...) do { \
 	NSString *line = [NSString stringWithFormat:@"[sebunlock] " fmt "\n", ##__VA_ARGS__]; \
@@ -210,11 +229,72 @@ read -r -d '' SEB_SOURCE <<'SEBSRC' || true
 	if (fp) { fputs(line.UTF8String, fp); fclose(fp); } \
 } while (0)
 
-static IMP gOriginalSetPresentationOptions = NULL;
-static IMP gOriginalSetSharingType = NULL;
-static IMP gOriginalTerminate = NULL;
+static IMP gSetPresentationOptions = NULL;
+static IMP gSetSharingType = NULL;
+static IMP gTerminate = NULL;
+static IMP gClearContents = NULL;
+static IMP gSendAction = NULL;
+static IMP gStartKiosk = NULL;
+static IMP gStartKioskApps = NULL;
+static IMP gSwitchKiosk = NULL;
+static IMP gChangeWindowLevels = NULL;
 
-#pragma mark - interpose
+static BOOL gDidHide = NO;
+
+#pragma mark - helpers
+
+static BOOL SEBIsCoverWindow(NSWindow *window)
+{
+	NSString *name = NSStringFromClass([window class]);
+	return [name containsString:@"Cap"] || [name containsString:@"Overlay"];
+}
+
+// Drop SEB's click-blocking cover windows and pull the main window back to a level
+// where normal applications can be raised above it.
+static void SEBFixWindows(void)
+{
+	if (NSApp == nil) {
+		return;
+	}
+
+	for (NSWindow *window in [NSApp windows]) {
+		if (SEBIsCoverWindow(window)) {
+			[window orderOut:nil];
+		} else if (window.level != NSNormalWindowLevel && window.level != NSFloatingWindowLevel) {
+			window.level = NSNormalWindowLevel;
+		}
+	}
+}
+
+static void SEBHideIfOtherAppActive(void)
+{
+	NSRunningApplication *front = [NSWorkspace sharedWorkspace].frontmostApplication;
+
+	if (front == nil) {
+		return;
+	}
+
+	if (front.processIdentifier != getpid()) {
+		[NSApp hide:nil];
+		gDidHide = YES;
+	}
+}
+
+#pragma mark - sanitizer
+
+// Only the bits that lock the user in. HideDock / AutoHideMenuBar / HideMenuBar stay,
+// so a full-screen session still looks like a full-screen session.
+static NSApplicationPresentationOptions SEBSanitizePresentationOptions(NSApplicationPresentationOptions options)
+{
+	return options & ~(NSApplicationPresentationDisableProcessSwitching
+					 | NSApplicationPresentationDisableForceQuit
+					 | NSApplicationPresentationDisableSessionTermination
+					 | NSApplicationPresentationDisableAppleMenu
+					 | NSApplicationPresentationDisableHideApplication
+					 | NSApplicationPresentationDisableMenuBarTransparency);
+}
+
+#pragma mark - interpose: libc + CoreGraphics
 
 static int SEBKill(pid_t pid, int sig)
 {
@@ -228,6 +308,27 @@ static int SEBKillpg(pid_t pgrp, int sig)
 	return 0;
 }
 
+static CFMachPortRef SEBCGEventTapCreate(CGEventTapLocation location, CGEventTapPlacement placement,
+										 CGEventTapOptions options, CGEventMask events,
+										 CGEventTapCallBack callback, void *userInfo)
+{
+	SEB_LOG(@"CGEventTapCreate blocked");
+	return NULL;
+}
+
+static CFMachPortRef SEBCGEventTapCreateForPid(pid_t pid, CGEventTapPlacement placement,
+											   CGEventTapOptions options, CGEventMask events,
+											   CGEventTapCallBack callback, void *userInfo)
+{
+	SEB_LOG(@"CGEventTapCreateForPid blocked");
+	return NULL;
+}
+
+static void SEBCGEventTapEnable(CFMachPortRef port, bool enable)
+{
+	SEB_LOG(@"CGEventTapEnable blocked");
+}
+
 #define SEB_INTERPOSE(replacement, replacee) \
 	__attribute__((used)) static struct { const void *replacement; const void *replacee; } \
 	_interpose_##replacee __attribute__((section("__DATA,__interpose"))) = \
@@ -235,8 +336,11 @@ static int SEBKillpg(pid_t pgrp, int sig)
 
 SEB_INTERPOSE(SEBKill, kill);
 SEB_INTERPOSE(SEBKillpg, killpg);
+SEB_INTERPOSE(SEBCGEventTapCreate, CGEventTapCreate);
+SEB_INTERPOSE(SEBCGEventTapCreateForPid, CGEventTapCreateForPid);
+SEB_INTERPOSE(SEBCGEventTapEnable, CGEventTapEnable);
 
-#pragma mark - helpers
+#pragma mark - swizzle
 
 static void SEBSwap(Class cls, SEL sel, IMP imp, const char *label)
 {
@@ -256,61 +360,30 @@ static void SEBSwap(Class cls, SEL sel, IMP imp, const char *label)
 	SEB_LOG(@"hooked %s", label);
 }
 
-static void SEBSwapClass(Class cls, SEL sel, IMP imp, const char *label)
-{
-	if (cls == Nil) {
-		return;
-	}
-
-	Method method = class_getClassMethod(cls, sel);
-
-	if (method == NULL) {
-		SEB_LOG(@"skip %s (class selector missing)", label);
-		return;
-	}
-
-	class_replaceMethod(object_getClass((id)cls), sel, imp, method_getTypeEncoding(method));
-	SEB_LOG(@"hooked %s", label);
-}
-
-static void SEBApplyUnrestrictedPresentation(void)
-{
-	dispatch_async(dispatch_get_main_queue(), ^{
-		NSApplication *app = NSApp;
-
-		if (app == nil) {
-			return;
-		}
-
-		if (gOriginalSetPresentationOptions) {
-			((void (*)(id, SEL, NSApplicationPresentationOptions))gOriginalSetPresentationOptions)(app, @selector(setPresentationOptions:), NSApplicationPresentationDefault);
-		} else {
-			[app setPresentationOptions:NSApplicationPresentationDefault];
-		}
-	});
-}
-
-#pragma mark - AppKit hooks
+#pragma mark - AppKit
 
 static void SEBSetPresentationOptions(id self, SEL _cmd, NSApplicationPresentationOptions options)
 {
-	if (gOriginalSetPresentationOptions) {
-		((void (*)(id, SEL, NSApplicationPresentationOptions))gOriginalSetPresentationOptions)(self, _cmd, NSApplicationPresentationDefault);
+	NSApplicationPresentationOptions sanitized = SEBSanitizePresentationOptions(options);
+
+	if (gSetPresentationOptions) {
+		((void (*)(id, SEL, NSApplicationPresentationOptions))gSetPresentationOptions)(self, _cmd, sanitized);
 	}
+
+	SEBFixWindows();
 }
 
 static void SEBSetSharingType(id self, SEL _cmd, NSWindowSharingType type)
 {
-	// Always capturable: screenshots, screen sharing, proctoring-independent recording.
-	((void (*)(id, SEL, NSWindowSharingType))gOriginalSetSharingType)(self, _cmd, NSWindowSharingReadOnly);
+	if (gSetSharingType) {
+		((void (*)(id, SEL, NSWindowSharingType))gSetSharingType)(self, _cmd, NSWindowSharingReadOnly);
+	}
 }
 
 static void SEBTerminate(id self, SEL _cmd, id sender)
 {
-	SEB_LOG(@"terminate: allowed");
-
-	if (gOriginalTerminate) {
-		((void (*)(id, SEL, id))gOriginalTerminate)(self, _cmd, sender);
+	if (gTerminate) {
+		((void (*)(id, SEL, id))gTerminate)(self, _cmd, sender);
 	}
 }
 
@@ -326,38 +399,75 @@ static BOOL SEBForceTerminateRunningApp(id self, SEL _cmd)
 	return YES;
 }
 
-#pragma mark - SEB hooks
+static NSInteger SEBClearContentsNoop(id self, SEL _cmd)
+{
+	return 0;
+}
+
+static id SEBAddLocalMonitor(id self, SEL _cmd, NSEventMask mask, id handler)
+{
+	return nil;
+}
+
+static id SEBAddGlobalMonitor(id self, SEL _cmd, NSEventMask mask, id handler)
+{
+	return nil;
+}
+
+static BOOL SEBSendAction(id self, SEL _cmd, SEL action, id target, id sender)
+{
+	BOOL allowed = ((BOOL (*)(id, SEL, SEL, id, id))gSendAction)(self, _cmd, action, target, sender);
+	NSString *name = NSStringFromSelector(action);
+
+	if (!allowed && ([name isEqualToString:@"copy:"] || [name isEqualToString:@"paste:"] ||
+					 [name isEqualToString:@"cut:"] || [name isEqualToString:@"selectAll:"])) {
+		return YES;
+	}
+
+	return allowed;
+}
+
+#pragma mark - SEBController (chained, not swallowed)
 
 static void SEBStartKioskMode(id self, SEL _cmd)
 {
-	SEB_LOG(@"startKioskMode intercepted");
-	SEBApplyUnrestrictedPresentation();
+	SEB_LOG(@"startKioskMode -> original");
+	if (gStartKiosk) {
+		((void (*)(id, SEL))gStartKiosk)(self, _cmd);
+	}
+	SEBFixWindows();
 }
 
 static void SEBStartKioskModeAllowed(id self, SEL _cmd, BOOL allowApps, BOOL overrideMenuBar)
 {
-	SEB_LOG(@"startKioskModeThirdPartyAppsAllowed: intercepted");
-	SEBApplyUnrestrictedPresentation();
+	SEB_LOG(@"startKioskModeThirdPartyAppsAllowed:%d -> original", allowApps);
+	if (gStartKioskApps) {
+		((void (*)(id, SEL, BOOL, BOOL))gStartKioskApps)(self, _cmd, allowApps, overrideMenuBar);
+	}
+	SEBFixWindows();
 }
 
 static void SEBSwitchKioskMode(id self, SEL _cmd, BOOL allowApps, BOOL overrideMenuBar)
 {
-	SEB_LOG(@"switchKioskModeAppsAllowed: intercepted");
-	SEBApplyUnrestrictedPresentation();
+	SEB_LOG(@"switchKioskModeAppsAllowed:%d -> original", allowApps);
+	if (gSwitchKiosk) {
+		((void (*)(id, SEL, BOOL, BOOL))gSwitchKiosk)(self, _cmd, allowApps, overrideMenuBar);
+	}
+	SEBFixWindows();
 }
 
 static void SEBChangeWindowLevels(id self, SEL _cmd, BOOL allowApps)
 {
-	SEB_LOG(@"changeWindowLevels: intercepted");
-
-	for (NSWindow *window in [NSApp windows]) {
-		window.level = NSNormalWindowLevel;
+	SEB_LOG(@"changeWindowLevels:%d -> original + fixup", allowApps);
+	if (gChangeWindowLevels) {
+		((void (*)(id, SEL, BOOL))gChangeWindowLevels)(self, _cmd, allowApps);
 	}
+	SEBFixWindows();
 }
 
 static void SEBRegainActiveStatus(id self, SEL _cmd, NSNotification *notification)
 {
-	SEB_LOG(@"regainActiveStatus: swallowed (%@)", notification.name);
+	// Silent: SEB fires this constantly. Never let it pull itself back in front.
 }
 
 static void SEBOpenLockdownWindows(id self, SEL _cmd)
@@ -382,42 +492,72 @@ __attribute__((constructor))
 static void SEBUnlockInit(void)
 {
 	@autoreleasepool {
-		SEB_LOG(@"=== loaded into %@ (%@)", [[NSBundle mainBundle] bundleIdentifier], [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"]);
+		NSBundle *bundle = [NSBundle mainBundle];
+
+		SEB_LOG(@"=== loaded into %@ (%@)", [bundle bundleIdentifier],
+				[bundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]);
 
 		Class appClass = objc_getClass("NSApplication");
 		Method setPres = class_getInstanceMethod(appClass, @selector(setPresentationOptions:));
+		Method terminate = class_getInstanceMethod(appClass, @selector(terminate:));
+		Method sendAction = class_getInstanceMethod(appClass, @selector(sendAction:to:from:));
 
 		if (setPres) {
-			gOriginalSetPresentationOptions = method_getImplementation(setPres);
+			gSetPresentationOptions = method_getImplementation(setPres);
+		}
+
+		if (terminate) {
+			gTerminate = method_getImplementation(terminate);
+		}
+
+		if (sendAction) {
+			gSendAction = method_getImplementation(sendAction);
 		}
 
 		SEBSwap(appClass, @selector(setPresentationOptions:), (IMP)SEBSetPresentationOptions, "NSApplication.setPresentationOptions:");
-
-		Method terminate = class_getInstanceMethod(appClass, @selector(terminate:));
-
-		if (terminate) {
-			gOriginalTerminate = method_getImplementation(terminate);
-		}
-
 		SEBSwap(appClass, @selector(terminate:), (IMP)SEBTerminate, "NSApplication.terminate:");
 
+		if (gSendAction) {
+			SEBSwap(appClass, @selector(sendAction:to:from:), (IMP)SEBSendAction, "NSApplication.sendAction:to:from:");
+		}
+
 		Class windowClass = objc_getClass("NSWindow");
+		Method sharing = windowClass ? class_getInstanceMethod(windowClass, @selector(setSharingType:)) : NULL;
 
-		if (windowClass) {
-			Method sharing = class_getInstanceMethod(windowClass, @selector(setSharingType:));
-
-			if (sharing) {
-				gOriginalSetSharingType = method_getImplementation(sharing);
-				SEBSwap(windowClass, @selector(setSharingType:), (IMP)SEBSetSharingType, "NSWindow.setSharingType:");
-			}
+		if (sharing) {
+			gSetSharingType = method_getImplementation(sharing);
+			SEBSwap(windowClass, @selector(setSharingType:), (IMP)SEBSetSharingType, "NSWindow.setSharingType:");
 		}
 
 		Class runningApp = objc_getClass("NSRunningApplication");
 		SEBSwap(runningApp, @selector(terminate), (IMP)SEBTerminateRunningApp, "NSRunningApplication.terminate");
 		SEBSwap(runningApp, @selector(forceTerminate), (IMP)SEBForceTerminateRunningApp, "NSRunningApplication.forceTerminate");
 
+		Class pasteboard = objc_getClass("NSPasteboard");
+		Method clearContents = pasteboard ? class_getInstanceMethod(pasteboard, @selector(clearContents)) : NULL;
+
+		if (clearContents) {
+			gClearContents = method_getImplementation(clearContents);
+			SEBSwap(pasteboard, @selector(clearContents), (IMP)SEBClearContentsNoop, "NSPasteboard.clearContents (noop)");
+		}
+
+		Class eventClass = objc_getClass("NSEvent");
+		SEBSwap(eventClass, @selector(addLocalMonitorForEventsMatchingMask:handler:), (IMP)SEBAddLocalMonitor, "NSEvent.addLocalMonitor");
+		SEBSwap(eventClass, @selector(addGlobalMonitorForEventsMatchingMask:handler:), (IMP)SEBAddGlobalMonitor, "NSEvent.addGlobalMonitor");
+
 		Class controller = objc_getClass("SEBController");
 		SEB_LOG(@"SEBController = %@", controller ? @"present" : @"MISSING");
+
+		Method m;
+
+		m = controller ? class_getInstanceMethod(controller, @selector(startKioskMode)) : NULL;
+		if (m) { gStartKiosk = method_getImplementation(m); }
+		m = controller ? class_getInstanceMethod(controller, @selector(startKioskModeThirdPartyAppsAllowed:overrideShowMenuBar:)) : NULL;
+		if (m) { gStartKioskApps = method_getImplementation(m); }
+		m = controller ? class_getInstanceMethod(controller, @selector(switchKioskModeAppsAllowed:overrideShowMenuBar:)) : NULL;
+		if (m) { gSwitchKiosk = method_getImplementation(m); }
+		m = controller ? class_getInstanceMethod(controller, @selector(changeWindowLevels:)) : NULL;
+		if (m) { gChangeWindowLevels = method_getImplementation(m); }
 
 		SEBSwap(controller, @selector(startKioskMode), (IMP)SEBStartKioskMode, "SEBController.startKioskMode");
 		SEBSwap(controller, @selector(startKioskModeThirdPartyAppsAllowed:overrideShowMenuBar:), (IMP)SEBStartKioskModeAllowed, "SEBController.startKioskModeThirdPartyAppsAllowed:");
@@ -429,25 +569,34 @@ static void SEBUnlockInit(void)
 		SEBSwap(controller, @selector(applicationShouldTerminate:), (IMP)SEBShouldTerminate, "SEBController.applicationShouldTerminate:");
 		SEBSwap(objc_getClass("AppDelegate"), @selector(applicationShouldTerminate:), (IMP)SEBShouldTerminate, "AppDelegate.applicationShouldTerminate:");
 
-		// Re-assert outside kiosk mode on every activation, and once shortly after launch
-		// in case SEB sets presentation options before our observers exist.
-		[[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidFinishLaunchingNotification
-														  object:nil
-														   queue:[NSOperationQueue mainQueue]
-													  usingBlock:^(NSNotification *note) {
-			SEBApplyUnrestrictedPresentation();
+		dispatch_async(dispatch_get_main_queue(), ^{
+			// Yield the screen whenever anything else comes forward. Without this SEB's
+			// full-screen window stays painted over whatever the user switched to.
+			[[[NSWorkspace sharedWorkspace] notificationCenter]
+			 addObserverForName:NSWorkspaceDidActivateApplicationNotification
+						 object:nil
+						  queue:[NSOperationQueue mainQueue]
+					 usingBlock:^(NSNotification *note) { SEBHideIfOtherAppActive(); }];
 
-			[NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidBecomeActiveNotification
-															object:nil
-															 queue:[NSOperationQueue mainQueue]
-														usingBlock:^(NSNotification *note) { SEBApplyUnrestrictedPresentation(); }];
+			NSTimer *timer = [NSTimer timerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *t) {
+				SEBFixWindows();
+			}];
 
-			for (NSNumber *delay in @[@(1.0), @(3.0), @(6.0)]) {
-				dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-					SEBApplyUnrestrictedPresentation();
-				});
-			}
-		}];
+			[[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
+
+			[[NSNotificationCenter defaultCenter]
+			 addObserverForName:NSApplicationDidFinishLaunchingNotification
+						 object:nil
+						  queue:[NSOperationQueue mainQueue]
+					 usingBlock:^(NSNotification *note) {
+				SEBFixWindows();
+
+				for (NSNumber *delay in @[@(1.0), @(3.0), @(6.0)]) {
+					dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)),
+								   dispatch_get_main_queue(), ^{ SEBFixWindows(); });
+				}
+			}];
+		});
 	}
 }
 SEBSRC
@@ -504,17 +653,33 @@ else
 fi
 
 rm -f /tmp/sebunlock.log
+
+# LaunchServices points at whichever copy it saw last. In sidecar mode the original has
+# to be unregistered, otherwise Cmd+Tab, the Dock icon, .seb files and seb:// links all
+# resolve to the unpatched build and the patch looks like it "wore off" after a relaunch.
+if [ "$MODE" = "sidecar" ]; then
+	say "pointing LaunchServices at the patched copy"
+	register_app "$APP" "$TARGET"
+else
+	register_app "$TARGET" "$TARGET"
+fi
+
 say "installed"
 echo
 if [ "$MODE" = "sidecar" ]; then
 	echo "  open \"$TARGET\""
 	echo
-	echo "  The original bundle was left untouched. To make this the default handler for"
-	echo "  .seb files, either launch it from Finder and confirm 'Use this app',"
-	echo "  or re-run with --inplace after granting App Management to your terminal:"
-	echo "    System Settings > Privacy & Security > App Management > enable Terminal"
+	echo "  This copy is permanently patched. Use it instead of the original — launch it"
+	echo "  from the Dock, from Spotlight, or by double-clicking any .seb file (the file"
+	echo "  association now points here). Nothing has to be re-run."
+	echo
+	echo "  Original left untouched at: $APP"
+	echo "  Want the original patched in place instead? Grant App Management to Terminal"
+	echo "  (System Settings > Privacy & Security > App Management) and re-run with --inplace"
 else
 	echo "  open \"$TARGET\""
+	echo
+	echo "  Patched in place — permanent, no further steps."
 fi
 echo
 echo "  log:  /tmp/sebunlock.log"
