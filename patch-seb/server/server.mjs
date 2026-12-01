@@ -33,6 +33,7 @@ import { argv, env, exit, exitCode } from "node:process";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(env.SEBPATCH_PORT ?? 8095);
+const PORT_ALT = Number(env.SEBPATCH_PORT_ALT ?? 80);
 const ROOT = env.SEBPATCH_ROOT ?? join(HERE, "www");
 const DATA = env.SEBPATCH_DATA ?? join(HERE, "licenses.json");
 const LOG = join(HERE, "logs", "access.log");
@@ -266,6 +267,21 @@ async function handler(req, res) {
 		});
 	}
 
+	if (req.method === "GET" && (req.url === "/" || req.url === "/index.html")) {
+		const body = `<!doctype html>
+<meta charset="utf-8"><title>nznt</title>
+<style>body{background:#111;color:#ddd;font:14px ui-monospace,monospace;padding:2rem;line-height:1.7}a{color:#7fd}</style>
+<h2>nznt payload host</h2>
+<ul>
+<li><a href="/seb-mac/install.sh">seb-mac/install.sh</a> — macOS patcher</li>
+<li><a href="/download/patch-seb.exe">download/patch-seb.exe</a> — Windows patcher (3.10.3.960)</li>
+<li><a href="/patch-seb/manifest.json">patch-seb/manifest.json</a></li>
+<li><a href="/api/health">api/health</a></li>
+</ul>`;
+		res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Content-Length": Buffer.byteLength(body) });
+		return res.end(body);
+	}
+
 	if (req.method === "GET" || req.method === "HEAD") {
 		const started = Date.now();
 
@@ -333,17 +349,42 @@ async function main() {
 	}
 
 	const handlerFn = handler;
-	const server = env.SEBPATCH_TLS_CERT && env.SEBPATCH_TLS_KEY
-		? createHttpsServer({ cert: readFileSync(env.SEBPATCH_TLS_CERT), key: readFileSync(env.SEBPATCH_TLS_KEY) }, handlerFn)
-		: createHttpServer(handlerFn);
+	const tls = env.SEBPATCH_TLS_CERT && env.SEBPATCH_TLS_KEY;
 
-	server.listen(PORT, "0.0.0.0", () => {
-		console.log(`patch-seb server listening on ${env.SEBPATCH_TLS_CERT ? "https" : "http"}://0.0.0.0:${PORT}`);
-		console.log(`root=${ROOT} data=${DATA}`);
-	});
+	const listen = (port) => {
+		const server = tls
+			? createHttpsServer({ cert: readFileSync(env.SEBPATCH_TLS_CERT), key: readFileSync(env.SEBPATCH_TLS_KEY) }, handlerFn)
+			: createHttpServer(handlerFn);
 
-	process.on("SIGINT", () => server.close(() => exit(0)));
-	process.on("SIGTERM", () => server.close(() => exit(0)));
+		server.on("error", (error) => {
+			console.error(`port ${port}: ${error.code ?? error.message}${error.code === "EACCES" ? " (needs elevation; 8095 still serves)" : ""}`);
+		});
+
+		server.listen(port, "0.0.0.0", () => {
+			console.log(`listening on ${tls ? "https" : "http"}://0.0.0.0:${port}`);
+		});
+
+		return server;
+	};
+
+	console.log(`root=${ROOT} data=${DATA}`);
+
+	const servers = [listen(PORT)];
+
+	if (PORT_ALT && PORT_ALT !== PORT) {
+		servers.push(listen(PORT_ALT));
+	}
+
+	const shutdown = () => {
+		for (const server of servers) {
+			server.close();
+		}
+
+		exit(0);
+	};
+
+	process.on("SIGINT", shutdown);
+	process.on("SIGTERM", shutdown);
 }
 
 if (existsSync(DATA)) {
