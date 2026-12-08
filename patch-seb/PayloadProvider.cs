@@ -78,7 +78,7 @@ namespace patch_seb
 
 					var client = new WebClient();
 					client.Headers[HttpRequestHeader.UserAgent] = "patch-seb";
-					var manifest = new JavaScriptSerializer().Deserialize<ManifestData>(Encoding.UTF8.GetString(client.DownloadData(candidate.Item1)));
+					var manifest = new JavaScriptSerializer().Deserialize<ManifestData>(Encoding.UTF8.GetString(Variables.Fetch(candidate.Item1)));
 
 					if (manifest == null || manifest.files == null || !manifest.files.ContainsKey(arch))
 					{
@@ -103,7 +103,7 @@ namespace patch_seb
 						var url = candidate.Item2 + arch + "/" + entryName;
 						log("[CLOUD] Downloading " + entryName + " ...");
 
-						var data = client.DownloadData(url);
+						var data = Variables.Fetch(url);
 
 						if (data == null || data.Length == 0)
 						{

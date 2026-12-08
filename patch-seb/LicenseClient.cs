@@ -7,12 +7,21 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
 using System.Web.Script.Serialization;
+using ProtectedData = System.Security.Cryptography.ProtectedData;
+using DataProtectionScope = System.Security.Cryptography.DataProtectionScope;
 
 namespace patch_seb
 {
 	public static class LicenseClient
 	{
 		private const string StateFileName = ".seb_patch_state";
+		private static readonly byte[] StateMagic = Encoding.ASCII.GetBytes("SEB1");
+
+		// A live state older than this gets re-checked against the server on the next run.
+		public static readonly TimeSpan ReverifyAfter = TimeSpan.FromHours(12);
+
+		// If the server is unreachable, keep working for this long, then stop.
+		public static readonly TimeSpan OfflineGrace = TimeSpan.FromDays(3);
 
 		public static string Hwid()
 		{
@@ -56,28 +65,116 @@ namespace patch_seb
 		{
 			storedKey = null;
 
-			try
+			var state = ReadState();
+
+			if (state == null || !state.ContainsKey("expiresAt") || state["expiresAt"] == null)
 			{
-				if (!File.Exists(StateFilePath()))
-				{
-					return null;
-				}
-
-				var serializer = new JavaScriptSerializer();
-				var data = serializer.Deserialize<Dictionary<string, object>>(File.ReadAllText(StateFilePath()));
-
-				if (data != null && data.ContainsKey("expiresAt") && data["expiresAt"] != null)
-				{
-					if (data.ContainsKey("key") && data["key"] != null)
-					{
-						storedKey = data["key"].ToString();
-					}
-
-					return DateTime.TryParse(data["expiresAt"].ToString(), out var parsed) ? (DateTime?)parsed : null;
-				}
+				return null;
 			}
-			catch
+
+			if (state.ContainsKey("key") && state["key"] != null)
 			{
+				storedKey = state["key"].ToString();
+			}
+
+			return DateTime.TryParse(state["expiresAt"].ToString(), out var parsed) ? (DateTime?)parsed : null;
+		}
+
+		public enum VerifyOutcome
+		{
+			Ok,
+			Rejected,
+			Offline
+		}
+
+		public static bool NeedsReverify()
+		{
+			string key;
+			string hwid;
+			var last = GetLastCheck(out key, out hwid);
+
+			if (!last.HasValue)
+			{
+				return true;
+			}
+
+			return DateTime.UtcNow - last.Value.ToUniversalTime() >= ReverifyAfter;
+		}
+
+		/// <summary>
+		/// Re-checks a stored key against the license server. Offline is not fatal until the
+		/// grace window runs out, so a machine that has been off the network for a day still runs.
+		/// </summary>
+		public static VerifyOutcome Reverify(out string reason, out DateTime? expiry)
+		{
+			reason = null;
+			expiry = null;
+
+			string key;
+			string hwid;
+			var last = GetLastCheck(out key, out hwid);
+
+			if (string.IsNullOrEmpty(key))
+			{
+				reason = "no stored key";
+				return VerifyOutcome.Rejected;
+			}
+
+			var response = Activate(key, Hwid());
+
+			if (response == null)
+			{
+				if (last.HasValue && DateTime.UtcNow - last.Value.ToUniversalTime() > OfflineGrace)
+				{
+					reason = "could not reach the license server for " + (int)OfflineGrace.TotalDays + " days";
+					return VerifyOutcome.Rejected;
+				}
+
+				reason = "license server unreachable";
+				return VerifyOutcome.Offline;
+			}
+
+			if (!IsOk(response))
+			{
+				reason = Reason(response);
+				return VerifyOutcome.Rejected;
+			}
+
+			expiry = Expiry(response);
+
+			if (expiry.HasValue)
+			{
+				SaveState(key, Hwid(), expiry.Value);
+			}
+
+			return VerifyOutcome.Ok;
+		}
+
+		public static DateTime? GetLastCheck(out string storedKey, out string storedHwid)
+		{
+			storedKey = null;
+			storedHwid = null;
+
+			var state = ReadState();
+
+			if (state == null)
+			{
+				return null;
+			}
+
+			if (state.ContainsKey("key") && state["key"] != null)
+			{
+				storedKey = state["key"].ToString();
+			}
+
+			if (state.ContainsKey("hwid") && state["hwid"] != null)
+			{
+				storedHwid = state["hwid"].ToString();
+			}
+
+			if (state.ContainsKey("lastCheck") && state["lastCheck"] != null)
+			{
+				return DateTime.TryParse(state["lastCheck"].ToString(), out var parsed) ? (DateTime?)parsed : null;
 			}
 
 			return null;
@@ -85,36 +182,58 @@ namespace patch_seb
 
 		public static Dictionary<string, object> Activate(string key, string hwid)
 		{
-			var client = new WebClient();
-			client.Headers[HttpRequestHeader.ContentType] = "application/json";
 			var body = "{\"key\":\"" + EscapeJson(key) + "\",\"hwid\":\"" + EscapeJson(hwid) + "\"}";
 
-			try
+			foreach (var server in Variables.LicenseServerCandidates)
 			{
-				var raw = client.UploadString(Variables.LicenseActivateUrl, "POST", body);
+				var client = new WebClient();
+				client.Headers[HttpRequestHeader.ContentType] = "application/json";
+				client.Headers[HttpRequestHeader.UserAgent] = "patch-seb";
 
-				return new JavaScriptSerializer().DeserializeObject(raw) as Dictionary<string, object>;
-			}
-			catch (WebException e)
-			{
-				var responseBody = "";
-
-				if (e.Response != null)
+				try
 				{
-					try
+					var raw = client.UploadString(server + "/api/activate", "POST", body);
+
+					return new JavaScriptSerializer().DeserializeObject(raw) as Dictionary<string, object>;
+				}
+				catch (WebException e)
+				{
+					var responseBody = "";
+
+					if (e.Response != null)
 					{
-						using (var reader = new StreamReader(e.Response.GetResponseStream()))
+						try
 						{
-							responseBody = reader.ReadToEnd();
+							using (var reader = new StreamReader(e.Response.GetResponseStream()))
+							{
+								responseBody = reader.ReadToEnd();
+							}
+						}
+						catch
+						{
 						}
 					}
-					catch
+
+					// A parsed body means the server answered (400/403/etc) - that is a
+					// verdict, not a transport failure. Only keep walking on no body.
+					if (!string.IsNullOrEmpty(responseBody))
 					{
+						var verdict = new JavaScriptSerializer().DeserializeObject(responseBody) as Dictionary<string, object>;
+
+						if (verdict != null && verdict.ContainsKey("ok"))
+						{
+							return verdict;
+						}
 					}
 				}
-
-				return new JavaScriptSerializer().DeserializeObject(responseBody) as Dictionary<string, object>;
+				catch
+				{
+				}
 			}
+
+			// Every candidate failed at the transport level. Null means "unknown",
+			// never "denied" - the caller applies the offline grace window.
+			return null;
 		}
 
 		public static bool IsOk(Dictionary<string, object> response)
@@ -126,7 +245,11 @@ namespace patch_seb
 		{
 			if (response != null && response.ContainsKey("reason") && response["reason"] != null)
 			{
-				return response["reason"].ToString();
+				var reason = response["reason"].ToString();
+
+				// The server never says "revoked" - a revoked key is just "invalid key".
+				// Say it plainly so the person knows to ask for a new key, not to retype.
+				return reason == "invalid key" ? "invalid or revoked key" : reason;
 			}
 
 			return "unknown license server response";
@@ -157,10 +280,119 @@ namespace patch_seb
 			return DateTime.TryParse(raw, out var parsed) ? (DateTime?)parsed : null;
 		}
 
-		public static void SaveState(string key, string hwid, DateTime expiresAt)
+		/// <summary>
+		/// Verification payload is signed with an HMAC over key|hwid|expiresAt|lastCheck.
+		/// Without the secret the file cannot be forged, so editing the JSON to extend
+		/// the expiry trips the signature and the state is treated as missing.
+		/// </summary>
+		private static byte[] Sign(string key, string hwid, string expiresAt, string lastCheck)
 		{
-			var data = "{\"key\":\"" + EscapeJson(key) + "\",\"hwid\":\"" + EscapeJson(hwid) + "\",\"expiresAt\":\"" + expiresAt.ToString("O") + "\"}";
-			File.WriteAllText(StateFilePath(), data);
+			using (var mac = new HMACSHA256(Encoding.UTF8.GetBytes(Variables.LicenseStateSecret)))
+			{
+				return mac.ComputeHash(Encoding.UTF8.GetBytes(key + "|" + hwid + "|" + expiresAt + "|" + lastCheck));
+			}
+		}
+
+		public static void SaveState(string key, string hwid, DateTime expiresAt, DateTime? lastCheck = null)
+		{
+			var checkedAt = (lastCheck ?? DateTime.UtcNow).ToString("O");
+			var expires = expiresAt.ToUniversalTime().ToString("O");
+
+			var inner = "{\"v\":2,\"key\":\"" + EscapeJson(key) + "\",\"hwid\":\"" + EscapeJson(hwid)
+				+ "\",\"expiresAt\":\"" + expires + "\",\"lastCheck\":\"" + checkedAt
+				+ "\",\"sig\":\"" + Convert.ToBase64String(Sign(key, hwid, expires, checkedAt)) + "\"}";
+
+			File.WriteAllBytes(StateFilePath(), SealState(inner));
+		}
+
+		private static byte[] SealState(string inner)
+		{
+			var plain = Encoding.UTF8.GetBytes(inner);
+
+			try
+			{
+				var entropy = Encoding.UTF8.GetBytes("sebpatch-state-v2");
+				var cipher = ProtectedData.Protect(plain, entropy, DataProtectionScope.CurrentUser);
+				var blob = new byte[StateMagic.Length + cipher.Length];
+
+				Buffer.BlockCopy(StateMagic, 0, blob, 0, StateMagic.Length);
+				Buffer.BlockCopy(cipher, 0, blob, StateMagic.Length, cipher.Length);
+
+				return blob;
+			}
+			catch
+			{
+				// No DPAPI (rare) - fall back to a plain file. The signature still holds,
+				// so tampering is detected either way.
+				var text = Encoding.UTF8.GetBytes("SEB0" + inner);
+
+				return text;
+			}
+		}
+
+		private static Dictionary<string, object> ReadState()
+		{
+			try
+			{
+				if (!File.Exists(StateFilePath()))
+				{
+					return null;
+				}
+
+				var blob = File.ReadAllBytes(StateFilePath());
+				string json = null;
+
+				if (blob.Length > StateMagic.Length && blob[0] == StateMagic[0] && blob[1] == StateMagic[1]
+					&& blob[2] == StateMagic[2] && blob[3] == StateMagic[3])
+				{
+					var cipher = new byte[blob.Length - StateMagic.Length];
+
+					Buffer.BlockCopy(blob, StateMagic.Length, cipher, 0, cipher.Length);
+
+					var entropy = Encoding.UTF8.GetBytes("sebpatch-state-v2");
+					var plain = ProtectedData.Unprotect(cipher, entropy, DataProtectionScope.CurrentUser);
+
+					json = Encoding.UTF8.GetString(plain);
+				}
+				else
+				{
+					var text = Encoding.UTF8.GetString(blob);
+
+					if (text.StartsWith("SEB0", StringComparison.Ordinal))
+					{
+						json = text.Substring(4);
+					}
+				}
+
+				if (json == null)
+				{
+					return null;
+				}
+
+				var data = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json);
+
+				if (data == null || !data.ContainsKey("sig"))
+				{
+					return null;
+				}
+
+				var key = data.ContainsKey("key") && data["key"] != null ? data["key"].ToString() : "";
+				var hwid = data.ContainsKey("hwid") && data["hwid"] != null ? data["hwid"].ToString() : "";
+				var expires = data.ContainsKey("expiresAt") && data["expiresAt"] != null ? data["expiresAt"].ToString() : "";
+				var lastCheck = data.ContainsKey("lastCheck") && data["lastCheck"] != null ? data["lastCheck"].ToString() : "";
+				var expected = Convert.ToBase64String(Sign(key, hwid, expires, lastCheck));
+
+				if (!string.Equals(expected, data["sig"].ToString(), StringComparison.Ordinal))
+				{
+					return null;
+				}
+
+				return data;
+			}
+			catch
+			{
+				return null;
+			}
 		}
 
 		public static void DeleteState()

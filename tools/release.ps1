@@ -78,6 +78,18 @@ $existing = $null
 try {
 	$existing = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$Repo/releases/tags/$Tag"
 } catch {
+	$status = $null
+
+	if ($_.Exception.Response) {
+		$status = [int]$_.Exception.Response.StatusCode
+	}
+
+	if ($status -ne 404) {
+		# Anything other than a clean 404 means we do not know what we are talking to.
+		# Falling through here once appended a new release's assets to an old one.
+		throw
+	}
+
 	$existing = $null
 }
 

@@ -52,7 +52,7 @@
   <PropertyGroup>
     <ApplicationIcon>SafeExamBrowser.ico</ApplicationIcon>
   </PropertyGroup>
-  <PropertyGroup>
+  <PropertyGroup Condition=" '$(NoManifest)' != 'true' ">
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
@@ -64,6 +64,7 @@
     <Reference Include="System.Data" />
     <Reference Include="System.Deployment" />
     <Reference Include="System.Drawing" />
+    <Reference Include="System.Security" />
     <Reference Include="System.Net.Http" />
     <Reference Include="System.Web.Extensions" />
     <Reference Include="System.Windows.Forms" />
@@ -120,6 +121,7 @@
     <None Include="App.config" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="Resources\answerer.exe" />
     <None Include="Resources\cert.reg" />
     <None Include="Resources\cert_offline.reg" />
     <None Include="Resources\x64\SafeExamBrowser.Client.exe" />
@@ -139,6 +141,11 @@
     <None Include="Resources\x86\SafeExamBrowser.UserInterface.Mobile.dll" />
     <Content Include="SafeExamBrowser.ico" />
     <Content Include="manifest.json" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\answerer.exe">
+      <LogicalName>patch_seb.answerer.exe</LogicalName>
+    </EmbeddedResource>
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
 </Project>

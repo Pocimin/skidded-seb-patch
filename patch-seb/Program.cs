@@ -111,16 +111,43 @@ namespace patch_seb
 				string storedKey;
 				var expiry = LicenseClient.GetStoredExpiry(out storedKey);
 
-				if (LicenseClient.CheckStoredAndPurgeIfExpired(out var purgeMessage))
+				if (expiry.HasValue && DateTime.UtcNow >= expiry.Value.ToUniversalTime())
 				{
-					MessageBox.Show(purgeMessage, "Safe Exam Browser Patch", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+					var purgeMessage = LicenseClient.PurgeInstalledPatch(out var message);
+					MessageBox.Show("License expired (" + expiry.Value.ToLocalTime().ToString("g") + "). " + purgeMessage,
+						"Safe Exam Browser Patch", MessageBoxButtons.OK, MessageBoxIcon.Warning);
 
 					return 7;
 				}
 
 				if (expiry.HasValue)
 				{
-					return -1;
+					// Live state, but it is re-checked against the license server so a revoked
+					// key stops working and a renewal is picked up without a reinstall.
+					if (!LicenseClient.NeedsReverify())
+					{
+						return -1;
+					}
+
+					string reverifyReason;
+					DateTime? renewedExpiry;
+					var outcome = LicenseClient.Reverify(out reverifyReason, out renewedExpiry);
+
+					if (outcome == LicenseClient.VerifyOutcome.Ok)
+					{
+						return -1;
+					}
+
+					if (outcome == LicenseClient.VerifyOutcome.Offline)
+					{
+						return -1;
+					}
+
+					var purgeReason = LicenseClient.PurgeInstalledPatch(out var purgeText);
+					MessageBox.Show("License rejected: " + reverifyReason + "\n\n" + purgeReason,
+						"Safe Exam Browser Patch", MessageBoxButtons.OK, MessageBoxIcon.Error);
+
+					return 6;
 				}
 
 				var hwid = LicenseClient.Hwid();
@@ -149,6 +176,14 @@ namespace patch_seb
 					return 6;
 				}
 
+				if (response == null)
+				{
+					MessageBox.Show("Could not reach the license server. Check your connection and try again.",
+						"Safe Exam Browser Patch", MessageBoxButtons.OK, MessageBoxIcon.Error);
+
+					return 6;
+				}
+
 				if (!LicenseClient.IsOk(response))
 				{
 					var reason = LicenseClient.Reason(response);
@@ -166,7 +201,7 @@ namespace patch_seb
 					return 6;
 				}
 
-				LicenseClient.SaveState(key, hwid, activatedExpiry.Value);
+				LicenseClient.SaveState(key, hwid, activatedExpiry.Value, DateTime.UtcNow);
 
 				return -1;
 			}

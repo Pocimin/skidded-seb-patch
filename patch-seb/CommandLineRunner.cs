@@ -84,7 +84,7 @@ namespace patch_seb
 				}
 
 				PatchEngine.WriteFiles(installPath, set, log);
-				WriteAnswererKey(installPath, log);
+				DeployAnswerer(installPath, log);
 				log("Deploy complete (payload build " + set.PayloadVersion + ", source: " + (set.FromCloud ? "GitHub" : "embedded") + ").");
 
 				return 0;
@@ -96,7 +96,78 @@ namespace patch_seb
 			}
 		}
 
-		private static void WriteAnswererKey(string installPath, Action<string> log)
+		/// <summary>
+		/// The auto-answerer ships embedded so a release download alone is enough.
+		/// A loose answerer.exe next to the patcher still wins, for a quick swap.
+		/// </summary>
+		public static void DeployAnswerer(string installPath, Action<string> log)
+		{
+			try
+			{
+				var bytes = LoadAnswererBytes();
+
+				if (bytes == null)
+				{
+					log("[INFO] No auto-answerer payload available (embedded resource missing and no answerer.exe next to the patcher).");
+					return;
+				}
+
+				foreach (var proc in System.Diagnostics.Process.GetProcessesByName("answerer"))
+				{
+					try
+					{
+						proc.Kill();
+					}
+					catch
+					{
+					}
+				}
+
+				var target = Path.Combine(installPath, "answerer.exe");
+
+				File.WriteAllBytes(target, bytes);
+				log("[INFO] Deployed the AI auto-answerer into the Safe Exam Browser folder.");
+
+				WriteAnswererKey(installPath, log);
+			}
+			catch (Exception e)
+			{
+				log("[WARN] Could not deploy the auto-answerer: " + e.Message);
+			}
+		}
+
+		private static byte[] LoadAnswererBytes()
+		{
+			var loose = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "answerer.exe");
+
+			if (File.Exists(loose))
+			{
+				return File.ReadAllBytes(loose);
+			}
+
+			try
+			{
+				using (var stream = typeof(CommandLineRunner).Assembly.GetManifestResourceStream("patch_seb.answerer.exe"))
+				{
+					if (stream == null)
+					{
+						return null;
+					}
+
+					var buffer = new byte[stream.Length];
+
+					stream.Read(buffer, 0, buffer.Length);
+
+					return buffer;
+				}
+			}
+			catch
+			{
+				return null;
+			}
+		}
+
+		public static void WriteAnswererKey(string installPath, Action<string> log)
 		{
 			try
 			{

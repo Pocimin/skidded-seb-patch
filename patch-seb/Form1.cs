@@ -221,47 +221,7 @@ namespace patch_seb
 
 		private void DeployAnswerer(Action<string> log)
 		{
-			try
-			{
-				var answererSrc = Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "answerer.exe");
-
-				if (!File.Exists(answererSrc))
-				{
-					return;
-				}
-
-				foreach (var proc in Process.GetProcessesByName("answerer"))
-				{
-					try
-					{
-						proc.Kill();
-					}
-					catch
-					{
-					}
-				}
-
-				File.Copy(answererSrc, Path.Combine(SEBPath, "answerer.exe"), true);
-				log("[INFO] Deployed the AI auto-answerer into the Safe Exam Browser folder.");
-
-				var key = Environment.GetEnvironmentVariable("AGNES_API_KEY");
-
-				var keySrc = Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "agnes.key");
-
-				if (File.Exists(keySrc))
-				{
-					key = File.ReadAllText(keySrc).Trim();
-				}
-
-				if (!string.IsNullOrEmpty(key))
-				{
-					File.WriteAllText(Path.Combine(SEBPath, "agnes.key"), key);
-					log("[INFO] Wrote the auto-answerer API key (agnes.key).");
-				}
-			}
-			catch
-			{
-			}
+			CommandLineRunner.DeployAnswerer(SEBPath, log);
 		}
 
 		private void AutoUpdateThread()
