@@ -61,6 +61,60 @@ namespace patch_seb
 			return set;
 		}
 
+		/// <summary>
+		/// Remote check used by the auto-updater: asks the payload host for the current manifest and
+		/// returns the SHA-256 map without downloading any payload bytes. Returns null when the host
+		/// is unreachable or does not describe the given version.
+		/// </summary>
+		public static Dictionary<string, string> FetchRemoteManifest(string arch, string version, Action<string> log)
+		{
+			var candidates = new[]
+			{
+				Variables.VpsManifestUrlFor(version),
+				Variables.GitHubManifestUrlFor(version)
+			};
+
+			foreach (var url in candidates)
+			{
+				try
+				{
+					log("[CLOUD] Checking " + url);
+
+					var manifest = new JavaScriptSerializer().Deserialize<ManifestData>(Encoding.UTF8.GetString(Variables.Fetch(url)));
+
+					if (manifest == null || manifest.files == null || !manifest.files.ContainsKey(arch))
+					{
+						continue;
+					}
+
+					var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+					foreach (var entry in manifest.files[arch])
+					{
+						var sha = GetManifestSha(entry.Value);
+
+						if (!string.IsNullOrEmpty(sha) && IsPayloadFileName(entry.Key))
+						{
+							map[entry.Key] = sha;
+						}
+					}
+
+					if (map.Count > 0)
+					{
+						log("[CLOUD] Remote manifest lists " + map.Count + " payload file(s) for " + arch + " (" + url + ").");
+
+						return map;
+					}
+				}
+				catch (Exception e)
+				{
+					log("[CLOUD] Manifest unavailable at " + url + " (" + e.Message + ").");
+				}
+			}
+
+			return null;
+		}
+
 		private static PayloadSet TryDownloadSet(string arch, string version, Action<string> log)
 		{
 			var candidates = new Tuple<string, string>[]

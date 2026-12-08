@@ -49,6 +49,12 @@ namespace SafeExamBrowser.Configuration.Contracts.Integrity
 		bool TryVerifyApplicationIntegrity(out bool isValid);
 
 		/// <summary>
+		/// Legacy alias for <see cref="TryVerifyApplicationIntegrity"/>, present so an older Runtime build
+		/// cannot throw <see cref="MissingMethodException"/> at startup.
+		/// </summary>
+		bool TryVerifyCodeSignature(out bool isValid);
+
+		/// <summary>
 		/// Attempts to verify the runtime integrity.
 		/// </summary>
 		bool TryVerifyRuntimeIntegrity(out RuntimeIntegrityViolation violations);

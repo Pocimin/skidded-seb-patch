@@ -228,6 +228,47 @@ namespace patch_seb
 		{
 			try
 			{
+				// Compare the installed files against what the SERVER has, not against this
+				// binary's own embedded copies. Checking the embedded set first is what made an
+				// old patcher report "already up to date" forever.
+				var arch = Environment.Is64BitOperatingSystem ? "x64" : "x86";
+				var remote = PayloadProvider.FetchRemoteManifest(arch, TargetVersion, AddLog);
+
+				if (remote != null)
+				{
+					var outdated = new List<string>();
+
+					foreach (var entry in remote)
+					{
+						var path = Path.Combine(SEBPath, entry.Key);
+
+						if (!File.Exists(path))
+						{
+							outdated.Add(entry.Key + " (missing)");
+							continue;
+						}
+
+						var actual = PatchEngine.Sha256(File.ReadAllBytes(path));
+
+						if (!string.Equals(actual, entry.Value, StringComparison.OrdinalIgnoreCase))
+						{
+							outdated.Add(entry.Key + " (" + new FileInfo(path).Length + " bytes, remote " + remote[entry.Key].Substring(0, 8) + ")");
+						}
+					}
+
+					if (outdated.Count == 0)
+					{
+						AddLog("[INFO] Up to date with the payload host (" + remote.Count + " files verified).");
+						return;
+					}
+
+					AddLog("[AUTO-UPDATE] " + outdated.Count + " file(s) differ from the host: " + string.Join(", ", outdated));
+				}
+				else
+				{
+					AddLog("[AUTO-UPDATE] Could not reach the payload host, comparing against the embedded copies.");
+				}
+
 				var set = FetchPayloads(AddLog);
 
 				if (set == null)
@@ -253,7 +294,8 @@ namespace patch_seb
 				}
 
 				PatchEngine.WriteFiles(SEBPath, set, AddLog);
-				AddLog("[AUTO-UPDATE] Patch is now at build " + set.PayloadVersion + " (" + (set.FromCloud ? "downloaded from GitHub" : "embedded fallback") + ").");
+				DeployAnswerer(AddLog);
+				AddLog("[AUTO-UPDATE] Patch is now at build " + set.PayloadVersion + " (" + (set.FromCloud ? "downloaded from the payload host" : "embedded fallback") + ").");
 				BeginInvokeSafe(() => button1.Text = "PATCH DONE");
 			}
 			catch (Exception e)

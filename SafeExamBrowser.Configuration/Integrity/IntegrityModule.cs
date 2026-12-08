@@ -194,6 +194,14 @@ namespace SafeExamBrowser.Configuration.Integrity
 			return success;
 		}
 
+		/// <summary>
+		/// Legacy name used by older Runtime builds. Same behavior as <see cref="TryVerifyApplicationIntegrity"/>.
+		/// </summary>
+		public bool TryVerifyCodeSignature(out bool isValid)
+		{
+			return TryVerifyApplicationIntegrity(out isValid);
+		}
+
 		public bool TryVerifyRuntimeIntegrity(out RuntimeIntegrityViolation violations)
 		{
 			var success = false;
