@@ -17,7 +17,7 @@ namespace SafeExamBrowser.Monitoring.Keyboard
 	/// <summary>
 	/// Non-kiosk fork: The keyboard interceptor is normally inactive - while the session is unlocked it registers no hook
 	/// and blocks nothing, so all system shortcuts are handled by the operating system (as in any normal desktop
-	/// application). Pressing <c>Ctrl</c>+<c>/</c> while SEB is running toggles the shared <see cref="InputLockState"/>.
+	/// application). Pressing <c>Shift</c>+<c>/</c> while SEB is running toggles the shared <see cref="InputLockState"/>.
 	/// While locked, a low-level keyboard hook is installed and the shortcuts that upstream SEB would block (Alt+Tab,
 	/// Alt+F4, the Windows key, Esc, F1-F12, PrintScreen, Ctrl+C/V/X, Ctrl+Esc, injected events) are suppressed again -
 	/// reproducing the behavior of the original, unpatched build.
@@ -25,6 +25,7 @@ namespace SafeExamBrowser.Monitoring.Keyboard
 	public class KeyboardInterceptor : IKeyboardInterceptor
 	{
 		private const int Oem2KeyCode = 0xBF;
+		private const int ZKeyCode = 0x5A;
 
 		private Guid? hookId;
 		private readonly ILogger logger;
@@ -37,13 +38,13 @@ namespace SafeExamBrowser.Monitoring.Keyboard
 		}
 
 		/// <summary>
-		/// Registers a low-level keyboard hook. The hook is always installed so that the <c>Ctrl</c>+<c>/</c> toggle can be
+		/// Registers a low-level keyboard hook. The hook is always installed so that the <c>Shift</c>+<c>/</c> toggle can be
 		/// detected - however, while the session is unlocked the hook never blocks any input.
 		/// </summary>
 		public void Start()
 		{
 			hookId = nativeMethods.RegisterKeyboardHook(KeyboardHookCallback);
-			logger.Info($"Keyboard hook registered. Input is currently {(InputLockState.IsLocked ? "locked" : "unlocked")} - press Ctrl+/ to toggle.");
+			logger.Info($"Keyboard hook registered. Input is currently {(InputLockState.IsLocked ? "locked" : "unlocked")} - press Shift+/ to toggle, Shift+Z to ask the answerer.");
 		}
 
 		/// <summary>
@@ -61,12 +62,26 @@ namespace SafeExamBrowser.Monitoring.Keyboard
 		private bool KeyboardHookCallback(int keyCode, KeyModifier modifier, KeyState state)
 		{
 			if (state == KeyState.Pressed
-				&& modifier.HasFlag(KeyModifier.Ctrl)
+				&& modifier.HasFlag(KeyModifier.Shift)
+				&& modifier.HasFlag(KeyModifier.Ctrl) == false
 				&& modifier.HasFlag(KeyModifier.Alt) == false
 				&& keyCode == Oem2KeyCode)
 			{
 				var locked = InputLockState.Toggle();
-				logger.Info($"Ctrl+/ pressed - input {(locked ? "locked (original behavior)" : "unlocked (patched behavior)")}.");
+				logger.Info($"Shift+/ pressed - input {(locked ? "locked (original behavior)" : "unlocked (patched behavior)")}.");
+
+				return true;
+			}
+
+			// Shift+Z asks the auto-answerer. Never blocked, in either state.
+			if (state == KeyState.Pressed
+				&& modifier.HasFlag(KeyModifier.Shift)
+				&& modifier.HasFlag(KeyModifier.Ctrl) == false
+				&& modifier.HasFlag(KeyModifier.Alt) == false
+				&& keyCode == ZKeyCode)
+			{
+				InputLockState.RequestAnswer();
+				logger.Info("Shift+Z pressed - auto-answerer asked.");
 
 				return true;
 			}

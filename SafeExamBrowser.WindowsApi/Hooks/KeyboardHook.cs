@@ -17,7 +17,7 @@ namespace SafeExamBrowser.WindowsApi.Hooks
 {
 	internal class KeyboardHook
 	{
-		private bool altPressed, ctrlPressed;
+		private bool altPressed, ctrlPressed, shiftPressed;
 		private KeyboardHookCallback callback;
 		private IntPtr handle;
 		private HookDelegate hookDelegate;
@@ -96,6 +96,11 @@ namespace SafeExamBrowser.WindowsApi.Hooks
 				modifier |= KeyModifier.Ctrl;
 			}
 
+			if (shiftPressed)
+			{
+				modifier |= KeyModifier.Shift;
+			}
+
 			if(keyData.Flags.HasFlag(KBDLLHOOKSTRUCTFlags.LLKHF_INJECTED) || keyData.Flags.HasFlag(KBDLLHOOKSTRUCTFlags.LLKHF_LOWER_IL_INJECTED))
 			{
 				modifier |= KeyModifier.Injected;
@@ -115,6 +120,10 @@ namespace SafeExamBrowser.WindowsApi.Hooks
 			else if (keyCode == (uint) VirtualKeyCode.LeftAlt || keyCode == (uint) VirtualKeyCode.RightAlt)
 			{
 				altPressed = IsPressed(wParam);
+			}
+			else if (keyCode == (uint) VirtualKeyCode.LeftShift || keyCode == (uint) VirtualKeyCode.RightShift)
+			{
+				shiftPressed = IsPressed(wParam);
 			}
 
 			if (ctrlPressed && altPressed && keyCode == (uint) VirtualKeyCode.Delete)

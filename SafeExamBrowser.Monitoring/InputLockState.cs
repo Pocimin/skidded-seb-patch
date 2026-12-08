@@ -11,8 +11,8 @@ using System;
 namespace SafeExamBrowser.Monitoring
 {
 	/// <summary>
-	/// Non-kiosk fork: Holds the shared lock state for the runtime <c>Ctrl</c>+<c>/</c> toggle. When the user presses
-	/// <c>Ctrl</c>+<c>/</c>, the keyboard interceptor flips <see cref="IsLocked"/>. While the session is <b>unlocked</b>
+	/// Non-kiosk fork: Holds the shared lock state for the runtime <c>Shift</c>+<c>/</c> toggle. When the user presses
+	/// <c>Shift</c>+<c>/</c>, the keyboard interceptor flips <see cref="IsLocked"/>. While the session is <b>unlocked</b>
 	/// (the default, matching the non-kiosk build) no input is blocked. While it is <b>locked</b>, input interception
 	/// behaves like the upstream (original) SEB build: Alt+Tab, Alt+F4, the Windows key, Esc, F1-F12, PrintScreen,
 	/// Ctrl+C/V/X, Ctrl+Esc and the right/middle/auxiliary mouse buttons are suppressed, the navigation (back/forward)
@@ -31,6 +31,20 @@ namespace SafeExamBrowser.Monitoring
 		/// thread (e.g. the UI dispatcher) before touching UI state, as the toggle originates from the keyboard hook thread.
 		/// </summary>
 		public static event Action<bool> LockStateChanged;
+
+		/// <summary>
+		/// Raised when the user presses <c>Shift</c>+<c>Z</c>. Subscribers capture the screen and ask the model; the
+		/// handler runs on the keyboard hook thread, so it must hand the work off before doing anything slow.
+		/// </summary>
+		public static event Action AnswerRequested;
+
+		/// <summary>
+		/// Fired by the keyboard interceptor on <c>Shift</c>+<c>Z</c>.
+		/// </summary>
+		public static void RequestAnswer()
+		{
+			AnswerRequested?.Invoke();
+		}
 
 		/// <summary>
 		/// <c>true</c> while the session is in "original"/locked mode, <c>false</c> while it is in "patched"/unlocked mode.

@@ -1,6 +1,9 @@
 /*
- * Auto-answerer controller - bundled into the SEB client process (3.10.2 fork builds).
- * Hotkeys: Ctrl+Shift+A answer only, Ctrl+Shift+Z answer + explanation, Ctrl+Shift+X show/hide.
+ * Auto-answerer - bundled into the SEP client process.
+ *
+ * Shift+Z (handled by the keyboard interceptor) asks for an answer. There is no
+ * watcher, no polling, no question-change detection: one keypress, one screenshot,
+ * one request. The overlay sits in the bottom-left corner and shows plain text only.
  */
 using System;
 using System.Collections.Generic;
@@ -8,91 +11,78 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Net;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
-using System.Windows.Interop;
 
 namespace SafeExamBrowser.Client.AutoAnswerer
 {
 	internal static class AutoAnswerer
 	{
-		private const int WM_HOTKEY = 0x0312;
-		private const uint MOD_CONTROL = 0x0002;
-		private const uint MOD_SHIFT = 0x0004;
-		private const uint VK_A = 0x41;
-		private const uint VK_X = 0x58;
-		private const uint VK_Z = 0x5A;
-		private const int ID_ANSWER = 1;
-		private const int ID_EXPLAIN = 2;
-		private const int ID_TOGGLE = 3;
 		private const string Endpoint = "https://apihub.agnes-ai.com/v1/chat/completions";
-		private const string Model = "agnes-2.5-flash";
+		private const string Model = "agnes-3.0-flash";
+		private const string BakedKey = "sk-AdPqwv7syLhPyYHXbWsmSlM1SBSLkwOqvKf854RBonEw2pXS";
 
-		[DllImport("user32.dll", SetLastError = true)]
-		private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
-
-		[DllImport("user32.dll", SetLastError = true)]
-		private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+		private const string Prompt =
+			"Answer the exam question in the screenshot. " +
+			"If it is multiple-choice, reply with ONLY the option letter (A, B, C or D). " +
+			"If it involves math, numbers, equations, symbols, fractions, integrals or LaTeX, add one short line of working, max 12 words. " +
+			"If it is not multiple-choice, reply with ONLY the shortest correct answer. " +
+			"No preamble, no restating the question, no markdown, no formatting.";
 
 		private static AutoAnswererOverlay overlay;
-		private static HwndSource source;
-		private static bool visible = true;
+		private static int busy;
 
 		public static void Start()
 		{
-			if (source != null)
+			if (overlay != null)
 			{
 				return;
 			}
 
 			overlay = new AutoAnswererOverlay();
 			overlay.Show();
-			var hwnd = new System.Windows.Interop.WindowInteropHelper(overlay).Handle;
-			source = HwndSource.FromHwnd(hwnd);
-			source.AddHook(Hook);
+			overlay.Hide();
 
-			RegisterHotKey(hwnd, ID_ANSWER, MOD_CONTROL | MOD_SHIFT, VK_A);
-			RegisterHotKey(hwnd, ID_EXPLAIN, MOD_CONTROL | MOD_SHIFT, VK_Z);
-			RegisterHotKey(hwnd, ID_TOGGLE, MOD_CONTROL | MOD_SHIFT, VK_X);
+			// The keyboard interceptor owns Shift+Z and raises this on the hook thread.
+			Monitoring.InputLockState.AnswerRequested += Ask;
 		}
 
-		private static IntPtr Hook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+		public static void Stop()
 		{
-			if (msg == WM_HOTKEY)
+			Monitoring.InputLockState.AnswerRequested -= Ask;
+		}
+
+		private static void Ask()
+		{
+			// Shift+Z is debounced: a held key must not queue ten requests.
+			if (Interlocked.Exchange(ref busy, 1) == 1)
 			{
-				var id = wParam.ToInt32();
-
-				if (id == ID_TOGGLE)
-				{
-					visible = !visible;
-					overlay.SetVisible(visible);
-				}
-				else if (id == ID_ANSWER || id == ID_EXPLAIN)
-				{
-					Ask(id == ID_EXPLAIN);
-				}
-
-				handled = true;
+				return;
 			}
 
-			return IntPtr.Zero;
-		}
-
-		private static void Ask(bool explain)
-		{
 			var thread = new Thread(() =>
 			{
 				try
 				{
 					var image = Capture();
-					var answer = Request(image, explain);
-					overlay.Dispatcher.BeginInvoke((Action)(() => overlay.ShowResult(answer ?? "(no answer)")));
+
+					overlay.Post(() => overlay.ShowResult("..."));
+
+					var answer = Request(image);
+					var text = Normalize(answer);
+
+					overlay.Post(() => overlay.ShowResult(text));
 				}
 				catch (Exception e)
 				{
-					overlay.Dispatcher.BeginInvoke((Action)(() => overlay.ShowResult("ERR: " + e.Message)));
+					var message = "ERR: " + e.Message;
+
+					overlay.Post(() => overlay.ShowResult(message));
+				}
+				finally
+				{
+					Interlocked.Exchange(ref busy, 0);
 				}
 			})
 			{
@@ -102,6 +92,10 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 			thread.Start();
 		}
 
+		/// <summary>
+		/// Whole primary screen, downscaled to 1600px wide and JPEG-encoded. Wide enough that
+		/// MathJax renders legibly, small enough to upload fast.
+		/// </summary>
 		private static string Capture()
 		{
 			var bounds = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
@@ -113,17 +107,16 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 					g.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, bounds.Size);
 				}
 
-				// Downscale + JPEG so the request uploads fast enough to stay inside the timeout.
-				var scale = Math.Min(1.0, 1280.0 / (double)bmp.Width);
-				var nw = Math.Max(1, (int)(bmp.Width * scale));
-				var nh = Math.Max(1, (int)(bmp.Height * scale));
+				var scale = Math.Min(1.0, 1600.0 / bmp.Width);
+				var width = Math.Max(1, (int)(bmp.Width * scale));
+				var height = Math.Max(1, (int)(bmp.Height * scale));
 
-				using (var small = new Bitmap(nw, nh))
+				using (var small = new Bitmap(width, height))
 				using (var sg = Graphics.FromImage(small))
 				using (var ms = new MemoryStream())
 				{
 					sg.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-					sg.DrawImage(bmp, 0, 0, nw, nh);
+					sg.DrawImage(bmp, 0, 0, width, height);
 					small.Save(ms, ImageFormat.Jpeg);
 
 					return Convert.ToBase64String(ms.ToArray());
@@ -131,7 +124,7 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 			}
 		}
 
-		private static string Request(string imageB64, bool explain)
+		private static string Request(string imageB64)
 		{
 			var key = LoadKey();
 
@@ -139,10 +132,6 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 			{
 				return "missing key";
 			}
-
-			var prompt = explain
-				? "You are answering a multiple-choice exam question shown in the image. Reply with the correct option letter (A, B, C, or D) followed by a short explanation. Do not add extra formatting."
-				: "You are answering a multiple-choice exam question shown in the image. Reply with ONLY the correct option letter (A, B, C, or D). Nothing else.";
 
 			var payload = new Dictionary<string, object>
 			{
@@ -156,8 +145,8 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 							{
 								"content", new object[]
 								{
-									new Dictionary<string, object> { { "type", "text" }, { "text", prompt } },
-									new Dictionary<string, object> { { "type", "image_url" }, { "image_url", new Dictionary<string, object> { { "url", "data:image/png;base64," + imageB64 } } } }
+									new Dictionary<string, object> { { "type", "text" }, { "text", Prompt } },
+									new Dictionary<string, object> { { "type", "image_url" }, { "image_url", new Dictionary<string, object> { { "url", "data:image/jpeg;base64," + imageB64 } } } }
 								}
 							}
 						}
@@ -167,48 +156,106 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 
 			var json = new JavaScriptSerializer().Serialize(payload);
 			var request = (HttpWebRequest)WebRequest.Create(Endpoint);
+
 			request.Method = "POST";
 			request.ContentType = "application/json";
 			request.Headers[HttpRequestHeader.Authorization] = "Bearer " + key;
-			request.Timeout = 120000;
-			request.ReadWriteTimeout = 120000;
+			request.Timeout = 60000;
+			request.ReadWriteTimeout = 60000;
 
-			var bodyBytes = Encoding.UTF8.GetBytes(json);
-			request.ContentLength = bodyBytes.Length;
+			var body = Encoding.UTF8.GetBytes(json);
+
+			request.ContentLength = body.Length;
 
 			using (var stream = request.GetRequestStream())
 			{
-				stream.Write(bodyBytes, 0, bodyBytes.Length);
+				stream.Write(body, 0, body.Length);
 			}
 
 			using (var response = (HttpWebResponse)request.GetResponse())
 			using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
 			{
-				var text = reader.ReadToEnd();
-				var parsed = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(text);
+				return Extract(reader.ReadToEnd());
+			}
+		}
 
-				if (parsed != null && parsed.ContainsKey("choices"))
+		private static string Extract(string raw)
+		{
+			var parsed = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(raw);
+
+			if (parsed != null && parsed.ContainsKey("choices"))
+			{
+				var choices = parsed["choices"] as object[];
+
+				if (choices != null && choices.Length > 0)
 				{
-					var choices = parsed["choices"] as object[];
+					var first = choices[0] as Dictionary<string, object>;
 
-					if (choices != null && choices.Length > 0)
+					if (first != null && first.ContainsKey("message"))
 					{
-						var first = choices[0] as Dictionary<string, object>;
+						var message = first["message"] as Dictionary<string, object>;
 
-						if (first != null && first.ContainsKey("message"))
+						if (message != null && message.ContainsKey("content") && message["content"] != null)
 						{
-							var message = first["message"] as Dictionary<string, object>;
-
-							if (message != null && message.ContainsKey("content") && message["content"] != null)
-							{
-								return message["content"].ToString().Trim();
-							}
+							return message["content"].ToString().Trim();
 						}
 					}
 				}
-
-				return null;
 			}
+
+			return null;
+		}
+
+		/// <summary>
+		/// Collapses the model reply to what the overlay shows: the option letter first,
+		/// then at most one short line. Anything else gets trimmed away.
+		/// </summary>
+		private static string Normalize(string answer)
+		{
+			if (string.IsNullOrEmpty(answer))
+			{
+				return "(no answer)";
+			}
+
+			var text = answer.Replace("\r", "").Trim();
+
+			// Strip markdown emphasis so the overlay stays plain text.
+			text = text.Replace("**", "").Replace("__", "").Replace("`", "");
+
+			var lines = new List<string>();
+
+			foreach (var line in text.Split('\n'))
+			{
+				var trimmed = line.Trim();
+
+				if (trimmed.Length == 0)
+				{
+					continue;
+				}
+
+				lines.Add(trimmed);
+
+				if (lines.Count == 2)
+				{
+					break;
+				}
+			}
+
+			if (lines.Count == 0)
+			{
+				return "(no answer)";
+			}
+
+			// A bare letter is the common case - keep it that way.
+			if (lines.Count == 1)
+			{
+				return lines[0];
+			}
+
+			var first = lines[0].TrimEnd('.', ':', '-', ' ');
+			var second = lines[1];
+
+			return first.Length <= 6 ? first + "  " + second : first + "\n" + second;
 		}
 
 		private static string LoadKey()
@@ -232,7 +279,7 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 				}
 			}
 
-			return null;
+			return BakedKey;
 		}
 	}
 }

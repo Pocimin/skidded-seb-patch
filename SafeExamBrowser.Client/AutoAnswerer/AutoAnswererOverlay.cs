@@ -1,10 +1,15 @@
 /*
- * Auto-answerer overlay - bundled into the SEB client process (3.10.2 fork builds).
- * Auto-sizes to the answer text and stays tucked in the bottom-right corner.
+ * Auto-answerer overlay - bottom-left corner, plain text, no chrome.
+ *
+ * The window is transparent and hit-test-transparent: it never steals focus, never
+ * gets clicked, and does not appear in the taskbar. While hidden it is fully collapsed
+ * (opacity 0 and no size) so it cannot cover anything.
  */
 using System;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 
@@ -12,62 +17,92 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 {
 	internal class AutoAnswererOverlay : Window
 	{
-		private const double MaxBoxWidth = 340;
-		private const double MaxBoxHeight = 130;
-		private const double MinBoxWidth = 22;
-		private const double MinBoxHeight = 20;
+		private const int GWL_EXSTYLE = -20;
+		private const int WS_EX_TRANSPARENT = 0x00000020;
+		private const int WS_EX_NOACTIVATE = 0x08000000;
+		private const int WS_EX_TOOLWINDOW = 0x00000080;
 
-		private readonly TextBlock resultText = new TextBlock
+		private const double OverlayMargin = 12;
+		private const double OverlayMaxWidth = 620;
+
+		[DllImport("user32.dll")]
+		private static extern int GetWindowLong(IntPtr hWnd, int index);
+
+		[DllImport("user32.dll")]
+		private static extern int SetWindowLong(IntPtr hWnd, int index, int value);
+
+		private readonly TextBlock text = new TextBlock
 		{
-			TextAlignment = TextAlignment.Center,
-			VerticalAlignment = VerticalAlignment.Center,
-			FontFamily = new FontFamily("Arial"),
-			FontSize = 12,
-			FontWeight = FontWeights.Bold,
-			Foreground = new SolidColorBrush(Color.FromRgb(120, 255, 120)),
+			FontFamily = new FontFamily("Segoe UI"),
+			FontSize = 20,
+			FontWeight = FontWeights.SemiBold,
+			Foreground = new SolidColorBrush(Color.FromRgb(255, 255, 255)),
 			TextWrapping = TextWrapping.Wrap,
-			TextTrimming = TextTrimming.WordEllipsis,
-			Padding = new Thickness(4)
+			TextAlignment = TextAlignment.Left
 		};
 
 		private readonly DispatcherTimer hideTimer;
+
+		private bool shown;
 
 		public AutoAnswererOverlay()
 		{
 			WindowStyle = WindowStyle.None;
 			AllowsTransparency = true;
-			Background = new SolidColorBrush(Color.FromArgb(235, 18, 18, 18));
+			Background = Brushes.Transparent;
 			Topmost = true;
 			ShowInTaskbar = false;
 			ShowActivated = false;
+			Focusable = false;
+			IsHitTestVisible = false;
 			ResizeMode = ResizeMode.NoResize;
 			SizeToContent = SizeToContent.WidthAndHeight;
-			MaxWidth = MaxBoxWidth;
-			MaxHeight = MaxBoxHeight;
-			MinWidth = MinBoxWidth;
-			MinHeight = MinBoxHeight;
-			Content = resultText;
+			MaxWidth = OverlayMaxWidth;
+			Content = text;
 			Opacity = 0.0;
 
-			hideTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
+			// Bottom-left anchor, shadowed so it reads on both light and dark pages.
+			text.Effect = new System.Windows.Media.Effects.DropShadowEffect
+			{
+				Color = Colors.Black,
+				BlurRadius = 6,
+				ShadowDepth = 0,
+				Opacity = 0.95
+			};
+
+			hideTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
 			hideTimer.Tick += (s, e) =>
 			{
 				hideTimer.Stop();
-				Opacity = 0.0;
-				resultText.Text = "";
+				HideAnswer();
 			};
+
+			// Locked = restrictions back on. The answerer goes away with them.
+			Monitoring.InputLockState.LockStateChanged += OnLockStateChanged;
+
+			SourceInitialized += (s, e) => ApplyExStyles();
+
+			Loaded += (s, e) => Reposition();
 		}
 
-		public void ShowResult(string text)
+		public bool IsVisibleNow
 		{
-			resultText.Text = text;
+			get { return shown; }
+		}
+
+		public void Post(Action action)
+		{
+			Dispatcher.BeginInvoke(action);
+		}
+
+		public void ShowResult(string value)
+		{
+			text.Text = value;
+			shown = true;
 			Opacity = 1.0;
 			Show();
-
-			// Let the layout expand to the text, then re-anchor bottom-right (lifted above the taskbar).
 			UpdateLayout();
-			Left = SystemParameters.WorkArea.Right - ActualWidth - 8;
-			Top = SystemParameters.WorkArea.Bottom - ActualHeight - 46;
+			Reposition();
 
 			hideTimer.Stop();
 			hideTimer.Start();
@@ -75,7 +110,58 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 
 		public void SetVisible(bool visible)
 		{
-			Opacity = visible ? 1.0 : 0.0;
+			shown = visible;
+
+			if (visible)
+			{
+				if (string.IsNullOrEmpty(text.Text))
+				{
+					text.Text = "ready";
+				}
+
+				Opacity = 1.0;
+				Show();
+				UpdateLayout();
+				Reposition();
+			}
+			else
+			{
+				HideAnswer();
+			}
+		}
+
+		public void HideAnswer()
+		{
+			hideTimer.Stop();
+			text.Text = "";
+			Opacity = 0.0;
+			shown = false;
+			Hide();
+		}
+
+		private void OnLockStateChanged(bool locked)
+		{
+			if (locked)
+			{
+				// Restrictions are back: the overlay goes away immediately.
+				Dispatcher.BeginInvoke((Action)HideAnswer);
+			}
+		}
+
+		private void Reposition()
+		{
+			var area = SystemParameters.WorkArea;
+
+			Left = area.Left + OverlayMargin;
+			Top = area.Bottom - ActualHeight - OverlayMargin;
+		}
+
+		private void ApplyExStyles()
+		{
+			var handle = new WindowInteropHelper(this).Handle;
+			var style = GetWindowLong(handle, GWL_EXSTYLE);
+
+			SetWindowLong(handle, GWL_EXSTYLE, style | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
 		}
 	}
 }
