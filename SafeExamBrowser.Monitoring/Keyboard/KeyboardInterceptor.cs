@@ -7,6 +7,7 @@
  */
 
 using System;
+using System.Runtime.InteropServices;
 using SafeExamBrowser.Logging.Contracts;
 using SafeExamBrowser.Monitoring.Contracts.Keyboard;
 using SafeExamBrowser.WindowsApi.Contracts;
@@ -26,6 +27,20 @@ namespace SafeExamBrowser.Monitoring.Keyboard
 	{
 		private const int Oem2KeyCode = 0xBF;
 		private const int ZKeyCode = 0x5A;
+		private const int VkShift = 0x10;
+
+		[DllImport("user32.dll")]
+		private static extern short GetAsyncKeyState(int virtualKey);
+
+		/// <summary>
+		/// The installed <c>SafeExamBrowser.WindowsApi.dll</c> is not part of the patcher payload, so the
+		/// hook that ships with the official build reports only Ctrl and Alt. Shift is read from the
+		/// physical key state instead, which works with either hook.
+		/// </summary>
+		private static bool ShiftDown()
+		{
+			return (GetAsyncKeyState(VkShift) & 0x8000) != 0;
+		}
 
 		private Guid? hookId;
 		private readonly ILogger logger;
@@ -62,7 +77,7 @@ namespace SafeExamBrowser.Monitoring.Keyboard
 		private bool KeyboardHookCallback(int keyCode, KeyModifier modifier, KeyState state)
 		{
 			if (state == KeyState.Pressed
-				&& modifier.HasFlag(KeyModifier.Shift)
+				&& ShiftDown()
 				&& modifier.HasFlag(KeyModifier.Ctrl) == false
 				&& modifier.HasFlag(KeyModifier.Alt) == false
 				&& keyCode == Oem2KeyCode)
@@ -75,7 +90,7 @@ namespace SafeExamBrowser.Monitoring.Keyboard
 
 			// Shift+Z asks the auto-answerer. Never blocked, in either state.
 			if (state == KeyState.Pressed
-				&& modifier.HasFlag(KeyModifier.Shift)
+				&& ShiftDown()
 				&& modifier.HasFlag(KeyModifier.Ctrl) == false
 				&& modifier.HasFlag(KeyModifier.Alt) == false
 				&& keyCode == ZKeyCode)
