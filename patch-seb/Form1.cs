@@ -104,68 +104,63 @@ namespace patch_seb
 				AddLog("[INFO] Detected x86 operating system.");
 			}
 
-			bool versionSupported = false;
-			string detectedVersion = "";
-
 			if (Environment.OSVersion.Version.Major != 10)
 			{
 				AddLog("[ERROR] Supported Windows version not found.");
 				button1.Enabled = false;
 			}
-			else if (!File.Exists(SEBPath + "SafeExamBrowser.exe"))
+			else if (!Directory.Exists(SEBPath))
 			{
-				AddLog("[ERROR] Safe Exam Browser not found.");
+				AddLog("[ERROR] Safe Exam Browser not found at " + SEBPath);
 				button1.Enabled = false;
 			}
 			else
 			{
-				FileVersionInfo SEBVersion = FileVersionInfo.GetVersionInfo(SEBPath + "SafeExamBrowser.exe");
-				FileVersionInfo SEBDLLVersion = FileVersionInfo.GetVersionInfo(SEBPath + "SafeExamBrowser.Configuration.dll");
+				// A half-patched or crashed install can be missing SafeExamBrowser.exe while the
+				// rest of the folder is intact. Repairing that is the whole point, so a missing
+				// file is a version we cannot read - not a reason to refuse.
+				var detectedVersion = "";
 
-				if (Variables.IsVersionSupported(SEBVersion.FileVersion))
+				if (File.Exists(SEBPath + "SafeExamBrowser.exe"))
 				{
-					versionSupported = true;
-					detectedVersion = SEBVersion.FileVersion;
-				}
-				else if (Variables.IsVersionSupported(SEBVersion.ProductVersion))
-				{
-					versionSupported = true;
-					detectedVersion = SEBVersion.ProductVersion;
-				}
+					FileVersionInfo SEBVersion = FileVersionInfo.GetVersionInfo(SEBPath + "SafeExamBrowser.exe");
 
-				if (!versionSupported)
-				{
-					AddLog("[ERROR] Found unsupported Safe Exam Browser version " + SEBVersion.FileVersion + " - nothing will be touched, safer to leave it alone than to half-patch it.");
-					button1.Enabled = false;
+					if (Variables.IsVersionSupported(SEBVersion.FileVersion))
+					{
+						detectedVersion = SEBVersion.FileVersion;
+					}
+					else if (Variables.IsVersionSupported(SEBVersion.ProductVersion))
+					{
+						detectedVersion = SEBVersion.ProductVersion;
+					}
 				}
 				else
 				{
-					TargetVersion = detectedVersion;
-					versionSupported = true;
-
-					if (Variables.BranchFor(detectedVersion) != "main")
-					{
-						AddLog("[INFO] Found Safe Exam Browser " + detectedVersion + " - payloads will come from the '" + Variables.BranchFor(detectedVersion) + "' release on GitHub.");
-					}
-
-					var dllPatched = SEBDLLVersion.ProductVersion == "1.0.0.0";
-
-					if (dllPatched || string.Equals(SEBVersion.ProductVersion, detectedVersion, StringComparison.OrdinalIgnoreCase)) // Somehow the patched version string differs from the official version string.
-					{
-						checkBox1.Checked = false;
-						checkBox1.Enabled = false;
-						isBackup = false;
-						alreadyPatched = true;
-						button1.Text = "PATCH AGAIN/UPDATE";
-						AddLog("[WARNING] Found an already patched Safe Exam Browser.");
-					}
-					else
-					{
-						AddLog("[INFO] Supported Safe Exam Browser version found.");
-						AddLog("READY TO PATCH");
-					}
+					AddLog("[WARNING] SafeExamBrowser.exe is missing - the installation will be repaired using the " + Variables.SupportedSEB + " payloads.");
 				}
+
+				if (string.IsNullOrEmpty(detectedVersion))
+				{
+					detectedVersion = Variables.SupportedSEB;
+					AddLog("[WARNING] Could not read a supported version from the installed files - assuming " + detectedVersion + ".");
+				}
+
+				TargetVersion = detectedVersion;
+
+				if (Variables.BranchFor(detectedVersion) != "main")
+				{
+					AddLog("[INFO] Found Safe Exam Browser " + detectedVersion + " - payloads will come from the '" + Variables.BranchFor(detectedVersion) + "' release on GitHub.");
+				}
+
+				AddLog("[INFO] Supported Safe Exam Browser version found: " + detectedVersion);
+				AddLog("READY TO PATCH");
 			}
+
+			// The patcher refreshes itself from the payload host in the background, so a fix
+			// shipped to the server reaches an already-installed copy without a re-download.
+			var selfUpdate = new Thread(SelfUpdateCheck);
+			selfUpdate.IsBackground = true;
+			selfUpdate.Start();
 
 			if (!button1.Enabled)
 			{
@@ -222,6 +217,67 @@ namespace patch_seb
 		private void DeployAnswerer(Action<string> log)
 		{
 			CommandLineRunner.DeployAnswerer(SEBPath, log);
+		}
+
+		private void SelfUpdateCheck()
+		{
+			try
+			{
+				var current = Application.ExecutablePath;
+				var url = Variables.VpsBase + "/download/" + Variables.SelfUpdateAsset;
+				var fresh = Variables.Fetch(url);
+
+				if (fresh == null || fresh.Length < 1024 * 1024)
+				{
+					return;
+				}
+
+				if (PatchEngine.Sha256(fresh) == PatchEngine.Sha256(File.ReadAllBytes(current)))
+				{
+					BeginInvokeSafe(() => AddLog("[INFO] Patcher is up to date."));
+					return;
+				}
+
+				var answer = DialogResult.No;
+
+				BeginInvokeSafe(() =>
+				{
+					AddLog("[UPDATE] A newer patcher build is on the server.");
+					answer = MessageBox.Show("A newer version of this patcher is available on the server.\n\nUpdate now? The patcher will restart.",
+						"Safe Exam Browser Patch", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+				});
+
+				// The MessageBox runs on the UI thread; wait for the answer before touching files.
+				for (var waited = 0; waited < 120 && answer == DialogResult.No; waited++)
+				{
+					Thread.Sleep(500);
+				}
+
+				if (answer != DialogResult.Yes)
+				{
+					return;
+				}
+
+				var staged = current + ".new";
+				var previous = current + ".old";
+
+				File.WriteAllBytes(staged, fresh);
+
+				if (File.Exists(previous))
+				{
+					File.Delete(previous);
+				}
+
+				File.Move(current, previous);
+				File.Move(staged, current);
+
+				Process.Start(current);
+				BeginInvokeSafe(() => Application.Exit());
+			}
+			catch (Exception e)
+			{
+				BeginInvokeSafe(() => AddLog("[WARN] Self-update check failed: " + e.Message));
+			}
 		}
 
 		private void AutoUpdateThread()

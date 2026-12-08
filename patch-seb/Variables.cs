@@ -14,6 +14,12 @@ namespace patch_seb
 		public static string RepoOwner = "Pocimin";
 		public static string RepoName = "skidded-seb-patch";
 
+#if LICENSED
+		public const string SelfUpdateAsset = "SEBPatcher-3.10.3.960-keyed.exe";
+#else
+		public const string SelfUpdateAsset = "SEBPatcher-3.10.3.960-keyless.exe";
+#endif
+
 		/// <summary>
 		/// Secret used to sign the local license state. Not a security boundary on its own -
 		/// anyone who decompiles the binary can read it - but it stops a text editor from
