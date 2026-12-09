@@ -36,13 +36,15 @@ namespace patch_seb
 		}
 
 		/// <summary>
-		/// Payload host. The public tunnel is primary so a machine anywhere works;
-		/// the tailnet IP covers the case where Cloudflare is not in the path.
+		/// Payload host. The tailnet address is first because it never rotates and is
+		/// reachable from any machine on the tailnet; the public tunnel is the fallback
+		/// for machines that are not, and its hostname changes whenever cloudflared restarts.
+		/// Override everything with SEBPATCH_VPS.
 		/// </summary>
 		public static readonly string[] DefaultVpsBases =
 		{
-			"https://volumes-identifying-african-avoiding.trycloudflare.com",
-			"http://100.82.81.106:8095"
+			"http://100.82.81.106:8095",
+			"https://nissan-serves-href-forgot.trycloudflare.com"
 		};
 
 		public static string ApprovedLicenseServer
@@ -207,22 +209,39 @@ namespace patch_seb
 		}
 
 		/// <summary>
+		/// One HTTP GET with a short timeout. WebClient has no timeout knob and defaults to
+		/// 100 seconds, which turns one dead candidate into a minute and a half of nothing.
+		/// </summary>
+		private static byte[] Get(string url, string bearer, int timeoutMs)
+		{
+			var request = (HttpWebRequest)WebRequest.Create(url);
+
+			request.UserAgent = "patch-seb";
+			request.Timeout = timeoutMs;
+			request.ReadWriteTimeout = timeoutMs;
+
+			if (!string.IsNullOrEmpty(bearer))
+			{
+				request.Headers[HttpRequestHeader.Authorization] = "Bearer " + bearer;
+			}
+
+			using (var response = (HttpWebResponse)request.GetResponse())
+			using (var stream = response.GetResponseStream())
+			using (var buffer = new MemoryStream())
+			{
+				stream.CopyTo(buffer);
+
+				return buffer.ToArray();
+			}
+		}
+
+		/// <summary>
 		/// Raw GitHub fetches. The repo is private, so unauthenticated raw URLs 404;
 		/// the token travels in the Authorization header instead of hitting a rate limit.
 		/// </summary>
 		public static byte[] GithubFetch(string url)
 		{
-			var client = new WebClient();
-			client.Headers[HttpRequestHeader.UserAgent] = "patch-seb";
-
-			var token = GithubToken;
-
-			if (!string.IsNullOrEmpty(token))
-			{
-				client.Headers[HttpRequestHeader.Authorization] = "Bearer " + token;
-			}
-
-			return client.DownloadData(url);
+			return Get(url, GithubToken, 15000);
 		}
 
 		/// <summary>
@@ -233,10 +252,7 @@ namespace patch_seb
 		{
 			try
 			{
-				var client = new WebClient();
-				client.Headers[HttpRequestHeader.UserAgent] = "patch-seb";
-
-				return client.DownloadData(url);
+				return Get(url, null, 8000);
 			}
 			catch (WebException e)
 			{
