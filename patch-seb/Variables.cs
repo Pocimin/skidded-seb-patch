@@ -36,7 +36,36 @@ namespace patch_seb
 		}
 
 		/// <summary>
-		/// Payload host. The tailnet address is first because it never rotates and is
+		/// The quick tunnel gets a new hostname every time cloudflared restarts, so a baked-in
+		/// URL is always a time bomb. endpoint.txt in the repository holds the current one; this
+		/// reads it (through the GitHub credential, the repo is private) and returns a base URL.
+		/// </summary>
+		public static string DiscoverEndpoint()
+		{
+			try
+			{
+				var url = $"{EndpointPointerUrl}";
+				var text = Encoding.UTF8.GetString(Fetch(url)).Trim();
+
+				if (text.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+				{
+					return text.TrimEnd('/');
+				}
+			}
+			catch
+			{
+			}
+
+			return null;
+		}
+
+		public static string EndpointPointerUrl
+		{
+			get { return $"https://raw.githubusercontent.com/{RepoOwner}/{RepoName}/main/patch-seb/endpoint.txt"; }
+		}
+
+		/// <summary>
+
 		/// reachable from any machine on the tailnet; the public tunnel is the fallback
 		/// for machines that are not, and its hostname changes whenever cloudflared restarts.
 		/// Override everything with SEBPATCH_VPS.

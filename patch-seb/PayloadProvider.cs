@@ -117,84 +117,117 @@ namespace patch_seb
 
 		private static PayloadSet TryDownloadSet(string arch, string version, Action<string> log)
 		{
-			var candidates = new Tuple<string, string>[]
-			{
-				new Tuple<string, string>(Variables.VpsManifestUrlFor(version), Variables.VpsPayloadUrlBaseFor(version)),
-				new Tuple<string, string>(Variables.GitHubManifestUrlFor(version), Variables.GitHubPayloadUrlBaseFor(version))
-			};
+			string branch;
+			string subPath;
 
-			foreach (var candidate in candidates)
+			Variables.ResolveSource(version, out branch, out subPath);
+
+			var scope = Variables.VpsScopeFor(version);
+			var tried = new List<string>();
+
+			foreach (var baseUrl in Variables.PayloadBasesFor(version))
 			{
-				try
+				tried.Add(baseUrl);
+
+				var set = TryBase(baseUrl, scope, subPath, arch, version, log);
+
+				if (set != null)
 				{
-					log("[CLOUD] Fetching payload manifest for SEB " + version + " ...");
-					log("[CLOUD] " + candidate.Item1);
-
-					var client = new WebClient();
-					client.Headers[HttpRequestHeader.UserAgent] = "patch-seb";
-					var manifest = new JavaScriptSerializer().Deserialize<ManifestData>(Encoding.UTF8.GetString(Variables.Fetch(candidate.Item1)));
-
-					if (manifest == null || manifest.files == null || !manifest.files.ContainsKey(arch))
-					{
-						log("[CLOUD] Manifest is missing the '" + arch + "' section.");
-						return null;
-					}
-
-					var set = new PayloadSet
-					{
-						Arch = arch,
-						PayloadVersion = string.IsNullOrEmpty(manifest.supportedSEB) ? version : manifest.supportedSEB,
-						FromCloud = true
-					};
-
-					foreach (var entryName in manifest.files[arch].Keys)
-					{
-						if (!IsPayloadFileName(entryName))
-						{
-							continue;
-						}
-
-						var url = candidate.Item2 + arch + "/" + entryName;
-						log("[CLOUD] Downloading " + entryName + " ...");
-
-						var data = Variables.Fetch(url);
-
-						if (data == null || data.Length == 0)
-						{
-							log("[CLOUD] " + entryName + " came back empty.");
-							return null;
-						}
-
-						var expectSha = GetManifestSha(manifest.files[arch][entryName]);
-						var actualSha = PatchEngine.Sha256(data);
-
-						if (!string.IsNullOrEmpty(expectSha) && !string.Equals(expectSha, actualSha, StringComparison.OrdinalIgnoreCase))
-						{
-							log("[CLOUD] " + entryName + " failed the SHA-256 verification against the manifest.");
-							return null;
-						}
-
-						set.Files.Add(new PayloadFile { Name = entryName, Data = data, Sha256 = actualSha });
-						log("[CLOUD] " + entryName + " OK (" + data.Length + " bytes, SHA-256 verified).");
-					}
-
-					if (set.Files.Count == 0)
-					{
-						log("[CLOUD] Manifest listed no payload files.");
-						return null;
-					}
-
-					log("[CLOUD] Payload set v" + set.PayloadVersion + " (" + arch + ", " + set.Files.Count + " files) ready from " + candidate.Item1);
-
 					return set;
 				}
-				catch (Exception e)
+			}
+
+			// Last resort: the repository's endpoint.txt, which is updated whenever the
+			// quick tunnel gets a new hostname. Without this every baked-in URL is a time bomb.
+			var discovered = Variables.DiscoverEndpoint();
+
+			if (discovered != null && !tried.Contains(discovered))
+			{
+				log("[CLOUD] No configured host answered. Trying the published endpoint " + discovered + " ...");
+
+				var set = TryBase(discovered, scope, subPath, arch, version, log);
+
+				if (set != null)
 				{
-					log("[CLOUD] Not available from " + candidate.Item1 + " (" + e.Message + ").");
+					return set;
 				}
 			}
 
 			return null;
+		}
+
+		private static PayloadSet TryBase(string baseUrl, string scope, string subPath, string arch, string version, Action<string> log)
+		{
+			var manifestUrl = baseUrl + "/" + scope + subPath + "/manifest.json";
+			var payloadBase = baseUrl + "/" + scope + subPath + "/Resources/";
+
+			try
+			{
+				log("[CLOUD] Fetching payload manifest for SEB " + version + " ...");
+				log("[CLOUD] " + manifestUrl);
+
+				var manifest = new JavaScriptSerializer().Deserialize<ManifestData>(Encoding.UTF8.GetString(Variables.Fetch(manifestUrl)));
+
+				if (manifest == null || manifest.files == null || !manifest.files.ContainsKey(arch))
+				{
+					log("[CLOUD] Manifest is missing the '" + arch + "' section.");
+					return null;
+				}
+
+				var set = new PayloadSet
+				{
+					Arch = arch,
+					PayloadVersion = string.IsNullOrEmpty(manifest.supportedSEB) ? version : manifest.supportedSEB,
+					FromCloud = true
+				};
+
+				foreach (var entryName in manifest.files[arch].Keys)
+				{
+					if (!IsPayloadFileName(entryName))
+					{
+						continue;
+					}
+
+					var url = payloadBase + arch + "/" + entryName;
+					log("[CLOUD] Downloading " + entryName + " ...");
+
+					var data = Variables.Fetch(url);
+
+					if (data == null || data.Length == 0)
+					{
+						log("[CLOUD] " + entryName + " came back empty.");
+						return null;
+					}
+
+					var expectSha = GetManifestSha(manifest.files[arch][entryName]);
+					var actualSha = PatchEngine.Sha256(data);
+
+					if (!string.IsNullOrEmpty(expectSha) && !string.Equals(expectSha, actualSha, StringComparison.OrdinalIgnoreCase))
+					{
+						log("[CLOUD] " + entryName + " failed the SHA-256 verification against the manifest.");
+						return null;
+					}
+
+					set.Files.Add(new PayloadFile { Name = entryName, Data = data, Sha256 = actualSha });
+					log("[CLOUD] " + entryName + " OK (" + data.Length + " bytes, SHA-256 verified).");
+				}
+
+				if (set.Files.Count == 0)
+				{
+					log("[CLOUD] Manifest listed no payload files.");
+					return null;
+				}
+
+				log("[CLOUD] Payload set v" + set.PayloadVersion + " (" + arch + ", " + set.Files.Count + " files) ready from " + baseUrl);
+
+				return set;
+			}
+			catch (Exception e)
+			{
+				log("[CLOUD] Not available from " + baseUrl + " (" + e.Message + ").");
+
+				return null;
+			}
 		}
 
 		private static bool IsPayloadFileName(string name)

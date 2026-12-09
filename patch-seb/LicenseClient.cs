@@ -186,53 +186,73 @@ namespace patch_seb
 
 			foreach (var server in Variables.LicenseServerCandidates)
 			{
-				var client = new WebClient();
-				client.Headers[HttpRequestHeader.ContentType] = "application/json";
-				client.Headers[HttpRequestHeader.UserAgent] = "patch-seb";
+				var verdict = PostActivate(server, body);
 
-				try
+				if (verdict != null)
 				{
-					var raw = client.UploadString(server + "/api/activate", "POST", body);
-
-					return new JavaScriptSerializer().DeserializeObject(raw) as Dictionary<string, object>;
+					return verdict;
 				}
-				catch (WebException e)
-				{
-					var responseBody = "";
+			}
 
-					if (e.Response != null)
-					{
-						try
-						{
-							using (var reader = new StreamReader(e.Response.GetResponseStream()))
-							{
-								responseBody = reader.ReadToEnd();
-							}
-						}
-						catch
-						{
-						}
-					}
+			// The quick tunnel rotates; endpoint.txt in the repository tracks it.
+			var discovered = Variables.DiscoverEndpoint();
 
-					// A parsed body means the server answered (400/403/etc) - that is a
-					// verdict, not a transport failure. Only keep walking on no body.
-					if (!string.IsNullOrEmpty(responseBody))
-					{
-						var verdict = new JavaScriptSerializer().DeserializeObject(responseBody) as Dictionary<string, object>;
-
-						if (verdict != null && verdict.ContainsKey("ok"))
-						{
-							return verdict;
-						}
-					}
-				}
-				catch
-				{
-				}
+			if (discovered != null && Array.IndexOf(Variables.LicenseServerCandidates, discovered) < 0)
+			{
+				return PostActivate(discovered, body);
 			}
 
 			// Every candidate failed at the transport level. Null means "unknown",
 			// never "denied" - the caller applies the offline grace window.
+			return null;
+		}
+
+		private static Dictionary<string, object> PostActivate(string server, string body)
+		{
+			var client = new WebClient();
+			client.Headers[HttpRequestHeader.ContentType] = "application/json";
+			client.Headers[HttpRequestHeader.UserAgent] = "patch-seb";
+
+			try
+			{
+				var raw = client.UploadString(server + "/api/activate", "POST", body);
+
+				return new JavaScriptSerializer().DeserializeObject(raw) as Dictionary<string, object>;
+			}
+			catch (WebException e)
+			{
+				var responseBody = "";
+
+				if (e.Response != null)
+				{
+					try
+					{
+						using (var reader = new StreamReader(e.Response.GetResponseStream()))
+						{
+							responseBody = reader.ReadToEnd();
+						}
+					}
+					catch
+					{
+					}
+				}
+
+				// A parsed body means the server answered (400/403/etc) - that is a
+				// verdict, not a transport failure. Only keep walking on no body.
+				if (!string.IsNullOrEmpty(responseBody))
+				{
+					var verdict = new JavaScriptSerializer().DeserializeObject(responseBody) as Dictionary<string, object>;
+
+					if (verdict != null && verdict.ContainsKey("ok"))
+					{
+						return verdict;
+					}
+				}
+			}
+			catch
+			{
+			}
+
 			return null;
 		}
 
