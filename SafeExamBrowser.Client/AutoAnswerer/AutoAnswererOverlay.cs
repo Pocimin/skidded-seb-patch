@@ -34,7 +34,7 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 		private readonly TextBlock text = new TextBlock
 		{
 			FontFamily = new FontFamily("Segoe UI"),
-			FontSize = 20,
+			FontSize = 13,
 			FontWeight = FontWeights.SemiBold,
 			Foreground = new SolidColorBrush(Color.FromRgb(255, 255, 255)),
 			TextWrapping = TextWrapping.Wrap,
@@ -65,7 +65,7 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 			text.Effect = new System.Windows.Media.Effects.DropShadowEffect
 			{
 				Color = Colors.Black,
-				BlurRadius = 6,
+				BlurRadius = 4,
 				ShadowDepth = 0,
 				Opacity = 0.95
 			};
