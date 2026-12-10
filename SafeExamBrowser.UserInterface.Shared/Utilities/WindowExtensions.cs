@@ -50,9 +50,10 @@ namespace SafeExamBrowser.UserInterface.Shared.Utilities
 
 		public static bool ExcludeFromCapture(this Window window)
 		{
-			var helper = new WindowInteropHelper(window);
-
-			return SetWindowDisplayAffinity(helper.Handle, WDA_EXCLUDEFROMCAPTURE);
+			// Non-kiosk fork: never hide a window from screen capture. Returning success
+			// without touching the affinity keeps screenshots, recordings and the bundled
+			// answerer working even if a guard is activated somewhere.
+			return true;
 		}
 
 		public static void ExecuteWithAccess(this Window window, Action action)

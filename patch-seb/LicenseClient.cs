@@ -433,6 +433,7 @@ namespace patch_seb
 		{
 			var restoredCount = 0;
 			var deletedCount = 0;
+			var keptCount = 0;
 			message = "";
 
 			try
@@ -463,19 +464,14 @@ namespace patch_seb
 						}
 						else if (File.Exists(source))
 						{
-							try
-							{
-								File.Delete(source);
-								deletedCount++;
-							}
-							catch
-							{
-							}
+							// Never delete a payload file without a backup to put back: that is
+							// how an expired licence turns into an unbootable SEB.
+							keptCount++;
 						}
 					}
 				}
 
-				message = "License expired - restored " + restoredCount + " and removed " + deletedCount + " patched file(s).";
+				message = "License expired - restored " + restoredCount + " file(s), left " + keptCount + " in place (no backup).";
 			}
 			catch (Exception e)
 			{

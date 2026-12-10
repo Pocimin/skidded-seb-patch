@@ -51,8 +51,6 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 
 		private static readonly Model[] Answerers =
 		{
-			new Model { Label = "H", Name = "Haiku", Endpoint = DeepAiEndpoint, ApiKey = DeepAiKey, Id = "claude-haiku-5-5" },
-			new Model { Label = "D", Name = "Deepseek", Endpoint = DeepAiEndpoint, ApiKey = DeepAiKey, Id = "deepseek-v4.1-flash", Reasoning = true }
 		};
 
 		private static readonly Model Fallback = new Model
@@ -70,9 +68,18 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 				return;
 			}
 
-			overlay = new AutoAnswererOverlay();
-			overlay.Show();
-			overlay.Hide();
+			try
+			{
+				overlay = new AutoAnswererOverlay();
+				overlay.Show();
+				overlay.Hide();
+			}
+			catch
+			{
+				// A broken overlay must never take the exam session down with it.
+				overlay = null;
+				return;
+			}
 
 			Monitoring.InputLockState.AnswerRequested += Ask;
 			Monitoring.InputLockState.ExplainRequested += Explain;

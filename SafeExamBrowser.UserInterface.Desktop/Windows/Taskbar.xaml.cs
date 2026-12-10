@@ -47,7 +47,26 @@ namespace SafeExamBrowser.UserInterface.Desktop.Windows
 
 			InitializeComponent();
 			InitializeTaskbar();
+
+			// Non-kiosk fork: Windows already has a taskbar, so this one must never show up
+			// as a second application in the taskbar or in Alt+Tab.
+			ShowInTaskbar = false;
+			SourceInitialized += (s, e) => HideFromTaskSwitcher();
 		}
+
+		private void HideFromTaskSwitcher()
+		{
+			var handle = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+			var style = GetWindowLong(handle, -20);
+
+			SetWindowLong(handle, -20, style | 0x00000080);
+		}
+
+		[System.Runtime.InteropServices.DllImport("user32.dll")]
+		private static extern int GetWindowLong(IntPtr hWnd, int index);
+
+		[System.Runtime.InteropServices.DllImport("user32.dll")]
+		private static extern int SetWindowLong(IntPtr hWnd, int index, int value);
 
 		public void AddApplicationControl(IApplicationControl control, bool atFirstPosition = false)
 		{
