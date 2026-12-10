@@ -39,11 +39,24 @@ namespace SafeExamBrowser.Monitoring
 		public static event Action AnswerRequested;
 
 		/// <summary>
+		/// Raised when the user presses <c>Shift</c>+<c>X</c>: a very short reason for the answer, nothing else.
+		/// </summary>
+		public static event Action ExplainRequested;
+
+		/// <summary>
 		/// Fired by the keyboard interceptor on <c>Shift</c>+<c>Z</c>.
 		/// </summary>
 		public static void RequestAnswer()
 		{
 			AnswerRequested?.Invoke();
+		}
+
+		/// <summary>
+		/// Fired by the keyboard interceptor on <c>Shift</c>+<c>X</c>.
+		/// </summary>
+		public static void RequestExplain()
+		{
+			ExplainRequested?.Invoke();
 		}
 
 		/// <summary>

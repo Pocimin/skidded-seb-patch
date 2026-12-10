@@ -27,6 +27,7 @@ namespace SafeExamBrowser.Monitoring.Keyboard
 	{
 		private const int Oem2KeyCode = 0xBF;
 		private const int ZKeyCode = 0x5A;
+		private const int XKeyCode = 0x58;
 		private const int VkShift = 0x10;
 
 		[DllImport("user32.dll")]
@@ -97,6 +98,19 @@ namespace SafeExamBrowser.Monitoring.Keyboard
 			{
 				InputLockState.RequestAnswer();
 				logger.Info("Shift+Z pressed - auto-answerer asked.");
+
+				return true;
+			}
+
+			// Shift+X asks for the one-line reason. Never blocked, in either state.
+			if (state == KeyState.Pressed
+				&& ShiftDown()
+				&& modifier.HasFlag(KeyModifier.Ctrl) == false
+				&& modifier.HasFlag(KeyModifier.Alt) == false
+				&& keyCode == XKeyCode)
+			{
+				InputLockState.RequestExplain();
+				logger.Info("Shift+X pressed - explanation asked.");
 
 				return true;
 			}

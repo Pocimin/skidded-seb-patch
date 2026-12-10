@@ -1,9 +1,11 @@
 /*
- * Auto-answerer - bundled into the SEP client process.
+ * Auto-answerer - bundled into the SEB client process.
  *
- * Shift+Z (handled by the keyboard interceptor) asks for an answer. There is no
- * watcher, no polling, no question-change detection: one keypress, one screenshot,
- * one request. The overlay sits in the bottom-left corner and shows plain text only.
+ * Shift+Z  ask: Claude Haiku and DeepSeek both answer, Agnes is the fallback.
+ * Shift+X  why: the same models give one very short reason.
+ *
+ * No watcher, no polling, no question-change detection: one keypress, one
+ * screenshot, one round of requests. The overlay sits in the bottom-left corner.
  */
 using System;
 using System.Collections.Generic;
@@ -19,16 +21,44 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 {
 	internal static class AutoAnswerer
 	{
-		private const string Endpoint = "https://apihub.agnes-ai.com/v1/chat/completions";
-		private const string Model = "agnes-3.0-flash";
-		private const string BakedKey = "sk-AdPqwv7syLhPyYHXbWsmSlM1SBSLkwOqvKf854RBonEw2pXS";
+		private sealed class Model
+		{
+			public string Label;
+			public string Name;
+			public string Endpoint;
+			public string ApiKey;
+			public string Id;
+			public bool Reasoning;
+		}
 
-		private const string Prompt =
-			"Answer the exam question in the screenshot. " +
-			"If it is multiple-choice, reply with ONLY the option letter (A, B, C or D). " +
-			"If it involves math, numbers, equations, symbols, fractions, integrals or LaTeX, add one short line of working, max 12 words. " +
+		private const string DeepAiEndpoint = "https://nznt.store/v1/chat/completions";
+		private const string DeepAiKey = "21eec1d1621625d8dc53d4851a77aee928f9c4c77ad59b21";
+		private const string AgnesEndpoint = "https://apihub.agnes-ai.com/v1/chat/completions";
+		private const string AgnesKey = "sk-AdPqwv7syLhPyYHXbWsmSlM1SBSLkwOqvKf854RBonEw2pXS";
+
+		private const string AnswerPrompt =
+			"You are answering an exam question shown in the screenshot. " +
+			"Think it through carefully before you decide - check each option against the question text. " +
+			"Then reply with ONLY the correct option letter (A, B, C or D). " +
+			"If it is math, reply with the letter, then at most 8 words of working. " +
 			"If it is not multiple-choice, reply with ONLY the shortest correct answer. " +
-			"No preamble, no restating the question, no markdown, no formatting.";
+			"Do not restate the question, do not explain, no markdown.";
+
+		private const string ExplainPrompt =
+			"Look at the exam question in the screenshot. The answer is already known. " +
+			"Give the single shortest reason it is correct - why, not what. " +
+			"Maximum 8 words. No option letters, no restating the question, no markdown.";
+
+		private static readonly Model[] Answerers =
+		{
+			new Model { Label = "H", Name = "Haiku", Endpoint = DeepAiEndpoint, ApiKey = DeepAiKey, Id = "claude-haiku-5-5" },
+			new Model { Label = "D", Name = "Deepseek", Endpoint = DeepAiEndpoint, ApiKey = DeepAiKey, Id = "deepseek-v4.1-flash", Reasoning = true }
+		};
+
+		private static readonly Model Fallback = new Model
+		{
+			Label = "A", Name = "Agnes", Endpoint = AgnesEndpoint, ApiKey = AgnesKey, Id = "agnes-3.0-flash"
+		};
 
 		private static AutoAnswererOverlay overlay;
 		private static int busy;
@@ -44,35 +74,28 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 			overlay.Show();
 			overlay.Hide();
 
-			// The keyboard interceptor owns Shift+Z and raises this on the hook thread.
 			Monitoring.InputLockState.AnswerRequested += Ask;
+			Monitoring.InputLockState.ExplainRequested += Explain;
 		}
 
 		public static void Stop()
 		{
 			Monitoring.InputLockState.AnswerRequested -= Ask;
+			Monitoring.InputLockState.ExplainRequested -= Explain;
 		}
 
-		private static void Ask()
+		private static bool TryBegin()
 		{
-			// Shift+Z is debounced: a held key must not queue ten requests.
-			if (Interlocked.Exchange(ref busy, 1) == 1)
-			{
-				return;
-			}
+			return Interlocked.Exchange(ref busy, 1) == 0;
+		}
 
+		private static void Run(Action work)
+		{
 			var thread = new Thread(() =>
 			{
 				try
 				{
-					var image = Capture();
-
-					overlay.Post(() => overlay.ShowResult("..."));
-
-					var answer = Request(image);
-					var text = Normalize(answer);
-
-					overlay.Post(() => overlay.ShowResult(text));
+					work();
 				}
 				catch (Exception e)
 				{
@@ -92,9 +115,126 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 			thread.Start();
 		}
 
+		private static void Ask()
+		{
+			if (!TryBegin())
+			{
+				return;
+			}
+
+			Run(() =>
+			{
+				var image = Capture();
+
+				overlay.Post(() => overlay.ShowResult("..."));
+
+				var lines = new List<string>();
+				var answers = AskAll(AnswerPrompt, image);
+				var any = false;
+
+				for (var i = 0; i < Answerers.Length; i++)
+				{
+					if (answers[i] != null)
+					{
+						lines.Add(Answerers[i].Label + ": " + answers[i] + " (" + Answerers[i].Name + ")");
+						any = true;
+					}
+				}
+
+				if (!any)
+				{
+					var fallback = Request(Fallback, AnswerPrompt, image);
+
+					lines.Add(Fallback.Label + ": " + (fallback ?? "(no answer)") + " (" + Fallback.Name + ")");
+				}
+
+				var text = string.Join("\n", lines);
+
+				overlay.Post(() => overlay.ShowResult(text));
+			});
+		}
+
+		private static void Explain()
+		{
+			if (!TryBegin())
+			{
+				return;
+			}
+
+			Run(() =>
+			{
+				var image = Capture();
+
+				overlay.Post(() => overlay.ShowResult("..."));
+
+				var lines = new List<string>();
+				var answers = AskAll(ExplainPrompt, image);
+				var any = false;
+
+				for (var i = 0; i < Answerers.Length; i++)
+				{
+					if (answers[i] != null)
+					{
+						lines.Add(Answerers[i].Label + ": " + answers[i]);
+						any = true;
+					}
+				}
+
+				if (!any)
+				{
+					var fallback = Request(Fallback, ExplainPrompt, image);
+
+					lines.Add(Fallback.Label + ": " + (fallback ?? "(no answer)"));
+				}
+
+				var text = string.Join("\n", lines);
+
+				overlay.Post(() => overlay.ShowResult(text));
+			});
+		}
+
 		/// <summary>
-		/// Whole primary screen, downscaled to 1600px wide and JPEG-encoded. Wide enough that
-		/// MathJax renders legibly, small enough to upload fast.
+		/// Runs every answerer in parallel and waits for all of them, so a slow model
+		/// never costs more than one round trip. A failed request is null, not an error.
+		/// </summary>
+		private static string[] AskAll(string prompt, string image)
+		{
+			var results = new string[Answerers.Length];
+			var threads = new Thread[Answerers.Length];
+
+			for (var i = 0; i < Answerers.Length; i++)
+			{
+				var index = i;
+
+				threads[i] = new Thread(() =>
+				{
+					try
+					{
+						results[index] = Request(Answerers[index], prompt, image);
+					}
+					catch
+					{
+						results[index] = null;
+					}
+				})
+				{
+					IsBackground = true
+				};
+
+				threads[i].Start();
+			}
+
+			foreach (var thread in threads)
+			{
+				thread.Join(60000);
+			}
+
+			return results;
+		}
+
+		/// <summary>
+		/// Whole primary screen, downscaled to 1600px wide and JPEG-encoded. Wide enough
+		/// that MathJax in a Moodle quiz stays legible, small enough to upload fast.
 		/// </summary>
 		private static string Capture()
 		{
@@ -124,18 +264,11 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 			}
 		}
 
-		private static string Request(string imageB64)
+		private static string Request(Model model, string prompt, string imageB64)
 		{
-			var key = LoadKey();
-
-			if (string.IsNullOrEmpty(key))
-			{
-				return "missing key";
-			}
-
 			var payload = new Dictionary<string, object>
 			{
-				{ "model", Model },
+				{ "model", model.Id },
 				{
 					"messages", new object[]
 					{
@@ -145,7 +278,7 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 							{
 								"content", new object[]
 								{
-									new Dictionary<string, object> { { "type", "text" }, { "text", Prompt } },
+									new Dictionary<string, object> { { "type", "text" }, { "text", prompt } },
 									new Dictionary<string, object> { { "type", "image_url" }, { "image_url", new Dictionary<string, object> { { "url", "data:image/jpeg;base64," + imageB64 } } } }
 								}
 							}
@@ -155,13 +288,13 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 			};
 
 			var json = new JavaScriptSerializer().Serialize(payload);
-			var request = (HttpWebRequest)WebRequest.Create(Endpoint);
+			var request = (HttpWebRequest)WebRequest.Create(model.Endpoint);
 
 			request.Method = "POST";
 			request.ContentType = "application/json";
-			request.Headers[HttpRequestHeader.Authorization] = "Bearer " + key;
-			request.Timeout = 60000;
-			request.ReadWriteTimeout = 60000;
+			request.Headers[HttpRequestHeader.Authorization] = "Bearer " + model.ApiKey;
+			request.Timeout = 55000;
+			request.ReadWriteTimeout = 55000;
 
 			var body = Encoding.UTF8.GetBytes(json);
 
@@ -175,7 +308,7 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 			using (var response = (HttpWebResponse)request.GetResponse())
 			using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
 			{
-				return Extract(reader.ReadToEnd());
+				return Normalize(Extract(reader.ReadToEnd()));
 			}
 		}
 
@@ -207,79 +340,32 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 		}
 
 		/// <summary>
-		/// Collapses the model reply to what the overlay shows: the option letter first,
-		/// then at most one short line. Anything else gets trimmed away.
+		/// One short line per model: the option letter when there is one, otherwise the
+		/// first line capped. Markdown and trailing commentary are dropped here.
 		/// </summary>
 		private static string Normalize(string answer)
 		{
 			if (string.IsNullOrEmpty(answer))
 			{
-				return "(no answer)";
+				return null;
 			}
 
-			var text = answer.Replace("\r", "").Trim();
+			var text = answer.Replace("\r", "").Replace("**", "").Replace("__", "").Replace("`", "").Trim();
+			var firstLine = text.Split('\n')[0].Trim();
 
-			// Strip markdown emphasis so the overlay stays plain text.
-			text = text.Replace("**", "").Replace("__", "").Replace("`", "");
-
-			var lines = new List<string>();
-
-			foreach (var line in text.Split('\n'))
+			if (firstLine.Length == 0)
 			{
-				var trimmed = line.Trim();
-
-				if (trimmed.Length == 0)
-				{
-					continue;
-				}
-
-				lines.Add(trimmed);
-
-				if (lines.Count == 2)
-				{
-					break;
-				}
+				return null;
 			}
 
-			if (lines.Count == 0)
+			// "B", "B.", "B) because ..." -> "B"
+			if (firstLine.Length >= 1 && "ABCD".IndexOf(char.ToUpperInvariant(firstLine[0])) >= 0
+				&& (firstLine.Length == 1 || !char.IsLetterOrDigit(firstLine[1])))
 			{
-				return "(no answer)";
+				return char.ToUpperInvariant(firstLine[0]).ToString();
 			}
 
-			// A bare letter is the common case - keep it that way.
-			if (lines.Count == 1)
-			{
-				return lines[0];
-			}
-
-			var first = lines[0].TrimEnd('.', ':', '-', ' ');
-			var second = lines[1];
-
-			return first.Length <= 6 ? first + "  " + second : first + "\n" + second;
-		}
-
-		private static string LoadKey()
-		{
-			var env = Environment.GetEnvironmentVariable("AGNES_API_KEY");
-
-			if (!string.IsNullOrEmpty(env))
-			{
-				return env.Trim();
-			}
-
-			var sidecar = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "agnes.key");
-
-			if (File.Exists(sidecar))
-			{
-				var value = File.ReadAllText(sidecar).Trim();
-
-				if (value.Length > 0)
-				{
-					return value;
-				}
-			}
-
-			return BakedKey;
+			return firstLine.Length > 60 ? firstLine.Substring(0, 60).TrimEnd() + "..." : firstLine;
 		}
 	}
 }
