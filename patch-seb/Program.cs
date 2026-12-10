@@ -33,6 +33,12 @@ namespace patch_seb
 				System.IO.File.WriteAllText(reportPath, report);
 				Environment.Exit(0);
 			}
+
+			// Headless guard mode: ran by the scheduled task, must never prompt.
+			if (args.Length >= 1 && string.Equals(args[0], "--enforce-license", StringComparison.OrdinalIgnoreCase))
+			{
+				Environment.Exit(CommandLineRunner.Run(args));
+			}
 #endif
 #if LICENSED
 			var licenseKeyArg = args.Length > 1 ? FindLicenseKeyArg(args) : null;
@@ -42,6 +48,8 @@ namespace patch_seb
 			{
 				Environment.Exit(exitCode);
 			}
+
+			EnsureLicenseGuard();
 #endif
 			if (args.Length > 0)
 			{
@@ -88,6 +96,38 @@ namespace patch_seb
         }
 
 #if LICENSED
+		/// <summary>
+		/// Installs (or refreshes) the scheduled task that reverts the patch when the licence runs
+		/// out. Runs as SYSTEM every 30 minutes, so it works even when the patcher is not open.
+		/// </summary>
+		static void EnsureLicenseGuard()
+		{
+			try
+			{
+				var exe = Application.ExecutablePath;
+				var task = "SEB Patch License Guard";
+				var command = "\"" + exe + "\" --enforce-license";
+				var args = "/create /tn \"" + task + "\" /tr \"" + command.Replace("\"", "\\\"") + "\" /sc minute /mo 30 /ru SYSTEM /f";
+
+				var start = new System.Diagnostics.ProcessStartInfo("schtasks.exe", args)
+				{
+					CreateNoWindow = true,
+					UseShellExecute = false,
+					WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden
+				};
+
+				var process = System.Diagnostics.Process.Start(start);
+
+				if (process != null)
+				{
+					process.WaitForExit(10000);
+				}
+			}
+			catch
+			{
+			}
+		}
+
 		static string FindLicenseKeyArg(string[] args)
 		{
 			for (var i = 0; i < args.Length - 1; i++)

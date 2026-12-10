@@ -10,6 +10,11 @@ namespace patch_seb
 	{
 		public static int Run(string[] args)
 		{
+			if (args[0] == "--enforce-license")
+			{
+				return EnforceLicense();
+			}
+
 			if (args[0] == "--watch")
 			{
 				if (args.Length < 2)
@@ -45,6 +50,70 @@ namespace patch_seb
 			}
 
 			return -1;
+		}
+
+		/// <summary>
+		/// Runs headless from the license guard task: if the stored licence has expired, put the
+		/// original SEB files back and remove the bundled answerer. Never shows a dialog - a
+		/// MessageBox inside a SYSTEM scheduled task would hang forever with nobody to click it.
+		/// </summary>
+		private static int EnforceLicense()
+		{
+			var logFile = LogFileFor("patch-seb_enforce.log");
+
+			Action<string> log = message => Append(logFile, message);
+
+			try
+			{
+				string key;
+				var expiry = LicenseClient.GetStoredExpiry(out key);
+
+				if (!expiry.HasValue)
+				{
+					log("No licence state - nothing to enforce.");
+					return 0;
+				}
+
+				if (DateTime.UtcNow < expiry.Value.ToUniversalTime())
+				{
+					log("Licence valid until " + expiry.Value.ToUniversalTime().ToString("u") + " - nothing to do.");
+					return 0;
+				}
+
+				log("Licence expired at " + expiry.Value.ToUniversalTime().ToString("u") + " - reverting Safe Exam Browser.");
+
+				string message;
+				var result = LicenseClient.PurgeInstalledPatch(out message);
+
+				log(message);
+
+				try
+				{
+					var install = Form1.SEBPath;
+
+					foreach (var name in new[] { "answerer.exe", "agnes.key" })
+					{
+						var path = Path.Combine(install, name);
+
+						if (File.Exists(path))
+						{
+							File.Delete(path);
+							log("Removed " + name + ".");
+						}
+					}
+				}
+				catch (Exception e)
+				{
+					log("Could not remove the answerer files: " + e.Message);
+				}
+
+				return 7;
+			}
+			catch (Exception e)
+			{
+				log("[ERROR] " + e.Message);
+				return 2;
+			}
 		}
 
 		private static int Deploy(string[] args)

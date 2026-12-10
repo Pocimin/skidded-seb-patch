@@ -193,7 +193,10 @@ namespace patch_seb
 
 					if (File.Exists(backup))
 					{
-						File.Delete(backup);
+						// First backup wins. It is the closest thing to the original install,
+						// and overwriting it on a later patch would destroy the only way back.
+						log("[INFO] Keeping the existing backup of " + file.Name + ".");
+						continue;
 					}
 
 					File.Copy(source, backup);

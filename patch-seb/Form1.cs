@@ -439,6 +439,14 @@ namespace patch_seb
 				{
 					PatchEngine.BackupSideFiles(SEBPath, set, AddLog);
 				}
+#if LICENSED
+				else
+				{
+					// The licence has to be able to undo the patch when it expires, so the
+					// pre-patch files are always kept in the keyed build.
+					PatchEngine.BackupSideFiles(SEBPath, set, AddLog);
+				}
+#endif
 
 				PatchEngine.WriteFiles(SEBPath, set, AddLog);
 
