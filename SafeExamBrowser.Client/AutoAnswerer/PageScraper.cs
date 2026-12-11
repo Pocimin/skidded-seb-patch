@@ -31,24 +31,39 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 		private const int TextLimit = 20000;
 
 		/// <summary>
-		/// The script from the macOS payload, trimmed to what a Moodle/IMS quiz needs: body text, image alt
-		/// text (formulas are often images with the expression in the alt attribute) and same-origin iframes.
+		/// What one scrape produced: the text, and how many images carried usable alt text. A page whose
+		/// questions are pictures and whose pictures have no alt text needs the screenshot as well.
+		/// </summary>
+		internal sealed class Result
+		{
+			public string Text;
+			public int Images;
+			public int Alts;
+		}
+
+		/// <summary>
+		/// The script from the macOS payload, plus a count of images and of images with alt text: body text,
+		/// image alt text (formulas are often images with the expression in the alt attribute) and
+		/// same-origin iframes. Returns JSON so the counts come back with the text.
 		/// </summary>
 		private static readonly string Script =
 			"(function(){" +
 			"function txt(d){try{return d.body?d.body.innerText:'';}catch(e){return '';}}" +
-			"var parts=[txt(document)];" +
+			"var parts=[txt(document)],images=0,alts=0;" +
 			"var imgs=document.querySelectorAll('img');" +
-			"for(var i=0;i<imgs.length;i++){var a=imgs[i].alt||imgs[i].title;if(a)parts.push('[image: '+a+']');}" +
+			"for(var i=0;i<imgs.length;i++){" +
+			"images++;" +
+			"var a=imgs[i].alt||imgs[i].title;" +
+			"if(a){alts++;parts.push('[image: '+a+']');}}" +
 			"var frames=document.querySelectorAll('iframe');" +
 			"for(var j=0;j<frames.length;j++){var t=txt(frames[j].contentDocument);if(t)parts.push(t);}" +
-			"return parts.join('\\n').slice(0," + TextLimit + ");})()";
+			"return JSON.stringify({text:parts.join('\\n').slice(0," + TextLimit + "),images:images,alts:alts});})()";
 
 		/// <summary>
-		/// Returns the visible page as text, or <c>null</c> when the browser cannot be reached or the page
-		/// carries no text. Never throws: the caller falls back to a screenshot.
+		/// Returns the visible page as text plus image counts, or <c>null</c> when the browser cannot be
+		/// reached. Never throws: the caller falls back to a screenshot.
 		/// </summary>
-		internal static string Scrape()
+		internal static Result Scrape()
 		{
 			try
 			{
@@ -91,17 +106,25 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 					socket.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, CancellationToken.None)
 						.Wait(4000);
 
-					var text = ReadValue(socket);
+					var json = ReadValue(socket);
 
-					if (string.IsNullOrWhiteSpace(text))
+					if (string.IsNullOrWhiteSpace(json))
 					{
 						AutoAnswerer.Log("scrape: empty page text");
 						return null;
 					}
 
-					AutoAnswerer.Log("scrape: " + text.Length + " chars");
+					var parsed = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json);
+					var result = new Result
+					{
+						Text = "" + parsed["text"],
+						Images = parsed.ContainsKey("images") ? Convert.ToInt32(parsed["images"]) : 0,
+						Alts = parsed.ContainsKey("alts") ? Convert.ToInt32(parsed["alts"]) : 0
+					};
 
-					return text;
+					AutoAnswerer.Log("scrape: " + result.Text.Length + " chars, " + result.Images + " images, " + result.Alts + " with alt text");
+
+					return string.IsNullOrWhiteSpace(result.Text) && result.Images == 0 ? null : result;
 				}
 			}
 			catch (Exception e)

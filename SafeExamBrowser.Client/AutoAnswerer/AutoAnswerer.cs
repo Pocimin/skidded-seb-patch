@@ -180,9 +180,18 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 
 				overlay.Post(() => overlay.ShowResult("..."));
 
-				if (!string.IsNullOrWhiteSpace(page))
+				if (page != null && !string.IsNullOrWhiteSpace(page.Text))
 				{
-					answer = AskText(AnswerPrompt, page);
+					// Pictures without alt text are invisible to a text-only read. When the page has any, the
+					// screenshot goes along with the text so a question that only exists as an image still works.
+					var image = page.Images > page.Alts ? Capture() : null;
+
+					if (image != null)
+					{
+						Log("page has " + (page.Images - page.Alts) + " image(s) without alt text, sending text + screenshot");
+					}
+
+					answer = AskText(AnswerPrompt, page.Text, image);
 				}
 				else
 				{
@@ -216,7 +225,7 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 
 				overlay.Post(() => overlay.ShowResult("..."));
 
-				if (string.IsNullOrWhiteSpace(page))
+				if (page == null || string.IsNullOrWhiteSpace(page.Text))
 				{
 					var image = Capture();
 					var fallback = Normalize(Request(Agnes, VisionPrompt + " Give one short reason.", image));
@@ -225,7 +234,8 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 					return;
 				}
 
-				var raw = RequestText(Agnes, AnswerPrompt, page);
+				var picture = page.Images > page.Alts ? Capture() : null;
+				var raw = RequestText(Agnes, AnswerPrompt, page.Text, picture);
 				var why = LineStartingWith(raw, "WHY:");
 				var text = string.IsNullOrWhiteSpace(why) ? "(no answer)" : why;
 
@@ -237,9 +247,9 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 		/// <summary>
 		/// Sends the scraped page text and returns only the ANSWER line, cleaned to what the user types in.
 		/// </summary>
-		private static string AskText(string prompt, string page)
+		private static string AskText(string prompt, string page, string imageB64)
 		{
-			var raw = RequestText(Agnes, prompt, page);
+			var raw = RequestText(Agnes, prompt, page, imageB64);
 			var answer = LineStartingWith(raw, "ANSWER:");
 
 			if (string.IsNullOrWhiteSpace(answer))
@@ -251,15 +261,34 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 			return CleanAnswer(answer);
 		}
 
-		private static string RequestText(Model model, string prompt, string page)
+		/// <summary>
+		/// Sends the scraped page text and, when the page carries pictures the text cannot describe, the
+		/// screenshot with it. One request, both inputs.
+		/// </summary>
+		private static string RequestText(Model model, string prompt, string page, string imageB64 = null)
 		{
+			object content;
+
+			if (string.IsNullOrEmpty(imageB64))
+			{
+				content = prompt + "\n\nPage text:\n" + page;
+			}
+			else
+			{
+				content = new object[]
+				{
+					new Dictionary<string, object> { { "type", "text" }, { "text", prompt + "\n\nPage text:\n" + page } },
+					new Dictionary<string, object> { { "type", "image_url" }, { "image_url", new Dictionary<string, object> { { "url", "data:image/jpeg;base64," + imageB64 } } } }
+				};
+			}
+
 			var payload = new Dictionary<string, object>
 			{
 				{ "model", model.Id },
 				{
 					"messages", new object[]
 					{
-						new Dictionary<string, object> { { "role", "user" }, { "content", prompt + "\n\nPage text:\n" + page } }
+						new Dictionary<string, object> { { "role", "user" }, { "content", content } }
 					}
 				}
 			};
