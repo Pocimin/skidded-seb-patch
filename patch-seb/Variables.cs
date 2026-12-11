@@ -42,18 +42,28 @@ namespace patch_seb
 		/// </summary>
 		public static string DiscoverEndpoint()
 		{
-			try
+			// The repository copy first, then the host's own copy: a machine that can reach the
+			// tailnet host can always learn the current tunnel URL even when GitHub auth is stale.
+			var pointers = new[]
 			{
-				var url = $"{EndpointPointerUrl}";
-				var text = Encoding.UTF8.GetString(Fetch(url)).Trim();
+				EndpointPointerUrl,
+				VpsBaseCandidates[0] + "/endpoint.txt"
+			};
 
-				if (text.StartsWith("http", StringComparison.OrdinalIgnoreCase))
-				{
-					return text.TrimEnd('/');
-				}
-			}
-			catch
+			foreach (var url in pointers)
 			{
+				try
+				{
+					var text = Encoding.UTF8.GetString(Fetch(url)).Trim();
+
+					if (text.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+					{
+						return text.TrimEnd('/');
+					}
+				}
+				catch
+				{
+				}
 			}
 
 			return null;
@@ -73,7 +83,7 @@ namespace patch_seb
 		public static readonly string[] DefaultVpsBases =
 		{
 			"http://100.82.81.106:8095",
-			"https://nissan-serves-href-forgot.trycloudflare.com"
+			"https://fountain-bulk-circle-occupation.trycloudflare.com"
 		};
 
 		public static string ApprovedLicenseServer
