@@ -66,7 +66,6 @@ namespace SafeExamBrowser.Client.Responsibilities
 			actionCenter.QuitButtonClicked -= Shell_QuitButtonClicked;
 			taskbar.LoseFocusRequested -= Taskbar_LoseFocusRequested;
 			taskbar.QuitButtonClicked -= Shell_QuitButtonClicked;
-			Monitoring.InputLockState.LockStateChanged -= InputLockState_LockStateChanged;
 
 			foreach (var activator in Context.Activators.OfType<ITerminationActivator>())
 			{
@@ -110,29 +109,10 @@ namespace SafeExamBrowser.Client.Responsibilities
 			{
 				// Non-kiosk fork: the taskbar itself is the original-SEB element, so it only appears while the
 				// session is locked. Unlocked sessions keep Windows' own taskbar and nothing of SEB's chrome.
-				Monitoring.InputLockState.LockStateChanged += InputLockState_LockStateChanged;
-
 				if (Monitoring.InputLockState.IsLocked)
 				{
 					taskbar.Show();
 				}
-			}
-		}
-
-		private void InputLockState_LockStateChanged(bool locked)
-		{
-			if (!Settings.UserInterface.Taskbar.EnableTaskbar)
-			{
-				return;
-			}
-
-			if (locked)
-			{
-				taskbar.Show();
-			}
-			else
-			{
-				taskbar.Hide();
 			}
 		}
 

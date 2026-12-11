@@ -52,6 +52,27 @@ namespace SafeExamBrowser.UserInterface.Desktop.Windows
 			// as a second application in the taskbar or in Alt+Tab.
 			ShowInTaskbar = false;
 			SourceInitialized += (s, e) => HideFromTaskSwitcher();
+
+			// Non-kiosk fork: the taskbar is original-SEB chrome and only belongs on screen while the
+			// session is locked. It listens to the lock state itself so no other assembly has to know
+			// how to hide a window that is not part of its own object graph.
+			Monitoring.InputLockState.LockStateChanged += LockStateChanged;
+		}
+
+		private void LockStateChanged(bool locked)
+		{
+			Dispatcher.BeginInvoke((Action) (() =>
+			{
+				if (locked)
+				{
+					base.Show();
+				}
+				else
+				{
+					// Hide, never close: the same window and the same controls come back on unlock.
+					base.Hide();
+				}
+			}));
 		}
 
 		private void HideFromTaskSwitcher()
@@ -223,14 +244,6 @@ namespace SafeExamBrowser.UserInterface.Desktop.Windows
 			Dispatcher.Invoke(base.Show);
 		}
 
-		void ITaskbar.Hide()
-		{
-			Dispatcher.Invoke(() =>
-			{
-				// Hide, never close: the taskbar must be able to come back with the same controls.
-				base.Hide();
-			});
-		}
 
 		private void Activator_Activated()
 		{
