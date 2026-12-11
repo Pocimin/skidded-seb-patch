@@ -42,21 +42,31 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 		}
 
 		/// <summary>
-		/// The script from the macOS payload, plus a count of images and of images with alt text: body text,
-		/// image alt text (formulas are often images with the expression in the alt attribute) and
-		/// same-origin iframes. Returns JSON so the counts come back with the text.
+		/// The script from the macOS payload, hardened: body text, image alt text (formulas are often images
+		/// with the expression in the alt attribute) and same-origin iframes, capped at <see cref="TextLimit"/>.
+		/// Each described image is temporarily swapped for its alt text before the page is read, so the
+		/// description sits where the picture was - appending them at the end scrambles the order of a
+		/// multi-question page and the "one per question in page order" answer contract with it.
+		/// Returns JSON so the image counts come back with the text.
 		/// </summary>
 		private static readonly string Script =
 			"(function(){" +
 			"function txt(d){try{return d.body?d.body.innerText:'';}catch(e){return '';}}" +
-			"var parts=[txt(document)],images=0,alts=0;" +
-			"var imgs=document.querySelectorAll('img');" +
+			"var imgs=document.querySelectorAll('img'),images=imgs.length,alts=0,swaps=[];" +
 			"for(var i=0;i<imgs.length;i++){" +
-			"images++;" +
-			"var a=imgs[i].alt||imgs[i].title;" +
-			"if(a){alts++;parts.push('[image: '+a+']');}}" +
+			"var img=imgs[i],a=img.alt||img.title;" +
+			"if(!a||!img.parentNode)continue;" +
+			"alts++;" +
+			"var s=document.createElement('span');" +
+			"s.textContent='[image: '+a+']';" +
+			"swaps.push([img,s,img.parentNode]);" +
+			"img.parentNode.replaceChild(s,img);}" +
+			"var parts=[];" +
+			"try{parts.push(txt(document));}" +
+			"finally{" +
+			"for(var j=0;j<swaps.length;j++){swaps[j][2].replaceChild(swaps[j][0],swaps[j][1]);}}" +
 			"var frames=document.querySelectorAll('iframe');" +
-			"for(var j=0;j<frames.length;j++){var t=txt(frames[j].contentDocument);if(t)parts.push(t);}" +
+			"for(var k=0;k<frames.length;k++){var t=txt(frames[k].contentDocument);if(t)parts.push(t);}" +
 			"return JSON.stringify({text:parts.join('\\n').slice(0," + TextLimit + "),images:images,alts:alts});})()";
 
 		/// <summary>

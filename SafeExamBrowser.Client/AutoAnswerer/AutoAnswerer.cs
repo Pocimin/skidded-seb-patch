@@ -494,6 +494,13 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 				}
 			}
 
+			// The model answers "no question present" / "no question in the text" instead of the
+			// sentinel when the page has nothing to solve; that is not something to show as an answer.
+			if (upper.StartsWith("NO QUESTION") || upper.StartsWith("THERE IS NO QUESTION"))
+			{
+				return null;
+			}
+
 			// "B" / "AC" / "B, D" / "A,C" all mean the same thing to the user.
 			if (System.Text.RegularExpressions.Regex.IsMatch(text, @"^[A-F](\s*[,;]\s*[A-F])*$"))
 			{
