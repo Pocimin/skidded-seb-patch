@@ -26,6 +26,12 @@ namespace SafeExamBrowser.Monitoring
 	{
 		private static readonly object sync = new object();
 
+		static InputLockState()
+		{
+			// A previous session may have died while the gestures were disabled; put them back before anything else.
+			TouchpadGuard.RestoreIfStale();
+		}
+
 		/// <summary>
 		/// Raised whenever <see cref="IsLocked"/> changes (after the toggle). Subscribers must marshal to their own
 		/// thread (e.g. the UI dispatcher) before touching UI state, as the toggle originates from the keyboard hook thread.
@@ -69,6 +75,18 @@ namespace SafeExamBrowser.Monitoring
 			lock (sync)
 			{
 				IsLocked = !IsLocked;
+
+				// Touchpad gestures are driver/shell level and cannot be hooked; they are toggled through the per-user
+				// precision touchpad configuration instead, with the previous state restored on unlock.
+				if (IsLocked)
+				{
+					TouchpadGuard.Block();
+				}
+				else
+				{
+					TouchpadGuard.Restore();
+				}
+
 				LockStateChanged?.Invoke(IsLocked);
 				return IsLocked;
 			}

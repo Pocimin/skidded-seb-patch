@@ -64,6 +64,7 @@
     <Compile Include="Display\DisplayMonitor.cs" />
     <Compile Include="Display\VideoOutputTechnology.cs" />
     <Compile Include="InputLockState.cs" />
+    <Compile Include="TouchpadGuard.cs" />
     <Compile Include="Keyboard\KeyboardInterceptor.cs" />
     <Compile Include="Mouse\MouseInterceptor.cs" />
     <Compile Include="Applications\ApplicationMonitor.cs" />
