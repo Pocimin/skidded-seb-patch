@@ -70,6 +70,14 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 		private static int busy;
 
 		/// <summary>
+		/// Page text and WHY line from the last answer request. Shift+X shows that line instead
+		/// of asking the model again while the page has not changed - the explanation is already
+		/// part of the answer response, exactly like the macOS payload's two-line contract.
+		/// </summary>
+		private static string lastPage;
+		private static string lastWhy;
+
+		/// <summary>
 		/// Diagnostics go to %TEMP%\sebanswerer.log. The SEB client log does not carry
 		/// these, and without them a silent failure is indistinguishable from a dead key.
 		/// </summary>
@@ -191,7 +199,11 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 						Log("page has " + (page.Images - page.Alts) + " image(s) without alt text, sending text + screenshot");
 					}
 
-					answer = AskText(AnswerPrompt, page.Text, image);
+					string why;
+
+					answer = AskText(AnswerPrompt, page.Text, image, out why);
+					lastPage = page.Text;
+					lastWhy = why;
 				}
 				else
 				{
@@ -199,6 +211,8 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 
 					Log("scrape unavailable, falling back to screenshot (" + image.Length + " chars)");
 					answer = Normalize(Request(Agnes, VisionPrompt, image));
+					lastPage = null;
+					lastWhy = null;
 				}
 
 				Log("answer: " + (answer ?? "(null)") + " in " + (DateTime.UtcNow - started).TotalSeconds.ToString("0.00") + "s");
@@ -234,10 +248,21 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 					return;
 				}
 
+				// The WHY is already in the last answer response: show it while the page is unchanged.
+				if (page.Text == lastPage && !string.IsNullOrEmpty(lastWhy))
+				{
+					Log("why (cached): " + lastWhy);
+					overlay.Post(() => overlay.ShowResult(lastWhy));
+					return;
+				}
+
 				var picture = page.Images > page.Alts ? Capture() : null;
 				var raw = RequestText(Agnes, AnswerPrompt, page.Text, picture);
 				var why = LineStartingWith(raw, "WHY:");
 				var text = string.IsNullOrWhiteSpace(why) ? "(no answer)" : why;
+
+				lastPage = page.Text;
+				lastWhy = why;
 
 				Log("why: " + text);
 				overlay.Post(() => overlay.ShowResult(text));
@@ -247,10 +272,12 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 		/// <summary>
 		/// Sends the scraped page text and returns only the ANSWER line, cleaned to what the user types in.
 		/// </summary>
-		private static string AskText(string prompt, string page, string imageB64)
+		private static string AskText(string prompt, string page, string imageB64, out string why)
 		{
 			var raw = RequestText(Agnes, prompt, page, imageB64);
 			var answer = LineStartingWith(raw, "ANSWER:");
+
+			why = LineStartingWith(raw, "WHY:");
 
 			if (string.IsNullOrWhiteSpace(answer))
 			{

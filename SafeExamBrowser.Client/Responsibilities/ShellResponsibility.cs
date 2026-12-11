@@ -11,7 +11,6 @@ using System.Linq;
 using SafeExamBrowser.Configuration.Contracts.Cryptography;
 using SafeExamBrowser.I18n.Contracts;
 using SafeExamBrowser.Logging.Contracts;
-using SafeExamBrowser.Monitoring;
 using SafeExamBrowser.UserInterface.Contracts;
 using SafeExamBrowser.UserInterface.Contracts.MessageBox;
 using SafeExamBrowser.UserInterface.Contracts.Shell;
@@ -107,12 +106,9 @@ namespace SafeExamBrowser.Client.Responsibilities
 
 			if (Settings.UserInterface.Taskbar.EnableTaskbar)
 			{
-				// Non-kiosk fork: the taskbar itself is the original-SEB element, so it only appears while the
-				// session is locked. Unlocked sessions keep Windows' own taskbar and nothing of SEB's chrome.
-				if (Monitoring.InputLockState.IsLocked)
-				{
-					taskbar.Show();
-				}
+				// Non-kiosk fork: the SEB taskbar is part of the original look, so it is always
+				// shown when the exam configuration enables it - independent of the Shift+/ toggle.
+				taskbar.Show();
 			}
 		}
 

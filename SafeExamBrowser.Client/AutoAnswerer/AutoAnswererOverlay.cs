@@ -11,7 +11,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
-using System.Windows.Threading;
 
 namespace SafeExamBrowser.Client.AutoAnswerer
 {
@@ -44,12 +43,12 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 			FontFamily = new FontFamily("Segoe UI"),
 			FontSize = 13,
 			FontWeight = FontWeights.SemiBold,
-			Foreground = new SolidColorBrush(Color.FromRgb(255, 255, 255)),
+			Foreground = new SolidColorBrush(Color.FromRgb(0, 0, 0)),
 			TextWrapping = TextWrapping.Wrap,
 			TextAlignment = TextAlignment.Left
 		};
 
-		private readonly DispatcherTimer hideTimer;
+		private string lastValue;
 
 		private bool shown;
 
@@ -66,26 +65,18 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 			ResizeMode = ResizeMode.NoResize;
 			SizeToContent = SizeToContent.WidthAndHeight;
 			MaxWidth = OverlayMaxWidth;
-			Content = text;
+			Content = new Border
+			{
+				// Black letters need a light plate under them or they vanish on a dark page.
+				Background = new SolidColorBrush(Color.FromArgb(230, 255, 255, 255)),
+				CornerRadius = new CornerRadius(4),
+				Padding = new Thickness(8, 5, 8, 5),
+				Child = text
+			};
 			Opacity = 0.0;
 
-			// Bottom-left anchor, shadowed so it reads on both light and dark pages.
-			text.Effect = new System.Windows.Media.Effects.DropShadowEffect
-			{
-				Color = Colors.Black,
-				BlurRadius = 4,
-				ShadowDepth = 0,
-				Opacity = 0.95
-			};
-
-			hideTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
-			hideTimer.Tick += (s, e) =>
-			{
-				hideTimer.Stop();
-				HideAnswer();
-			};
-
-			// Locked = restrictions back on. The answerer goes away with them.
+			// Locked = restrictions back on. The answerer goes away with them, and comes back
+			// with the last answer once they are off again - it stays on otherwise.
 			Monitoring.InputLockState.LockStateChanged += OnLockStateChanged;
 
 			SourceInitialized += (s, e) =>
@@ -151,15 +142,13 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 
 		public void ShowResult(string value)
 		{
+			lastValue = value;
 			text.Text = value;
 			shown = true;
 			Opacity = 1.0;
 			Show();
 			UpdateLayout();
 			Reposition();
-
-			hideTimer.Stop();
-			hideTimer.Start();
 		}
 
 		public void SetVisible(bool visible)
@@ -186,7 +175,6 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 
 		public void HideAnswer()
 		{
-			hideTimer.Stop();
 			text.Text = "";
 			Opacity = 0.0;
 			shown = false;
@@ -195,11 +183,19 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 
 		private void OnLockStateChanged(bool locked)
 		{
-			if (locked)
+			Dispatcher.BeginInvoke((Action)(() =>
 			{
-				// Restrictions are back: the overlay goes away immediately.
-				Dispatcher.BeginInvoke((Action)HideAnswer);
-			}
+				if (locked)
+				{
+					// Restrictions are back: the overlay goes away immediately.
+					HideAnswer();
+				}
+				else if (!string.IsNullOrEmpty(lastValue))
+				{
+					// Restrictions off again: the last answer is still there, so it comes back.
+					ShowResult(lastValue);
+				}
+			}));
 		}
 
 		private void Reposition()
