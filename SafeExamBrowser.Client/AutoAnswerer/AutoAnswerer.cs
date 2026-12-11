@@ -61,6 +61,24 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 		private static AutoAnswererOverlay overlay;
 		private static int busy;
 
+		/// <summary>
+		/// Diagnostics go to %TEMP%\sebanswerer.log. The SEB client log does not carry
+		/// these, and without them a silent failure is indistinguishable from a dead key.
+		/// </summary>
+		internal static void Log(string message)
+		{
+			try
+			{
+				var path = Path.Combine(Path.GetTempPath(), "sebanswerer.log");
+				var line = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + message + Environment.NewLine;
+
+				File.AppendAllText(path, line);
+			}
+			catch
+			{
+			}
+		}
+
 		public static void Start()
 		{
 			if (overlay != null)
@@ -73,16 +91,20 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 				overlay = new AutoAnswererOverlay();
 				overlay.Show();
 				overlay.Hide();
+
+				Log("overlay created");
 			}
-			catch
+			catch (Exception e)
 			{
 				// A broken overlay must never take the exam session down with it.
+				Log("overlay FAILED: " + e);
 				overlay = null;
 				return;
 			}
 
 			Monitoring.InputLockState.AnswerRequested += Ask;
 			Monitoring.InputLockState.ExplainRequested += Explain;
+			Log("subscribed to AnswerRequested / ExplainRequested");
 		}
 
 		public static void Stop()
@@ -108,6 +130,7 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 				{
 					var message = "ERR: " + e.Message;
 
+					Log("error: " + e);
 					overlay.Post(() => overlay.ShowResult(message));
 				}
 				finally
@@ -124,14 +147,19 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 
 		private static void Ask()
 		{
+			Log("Ask requested");
+
 			if (!TryBegin())
 			{
+				Log("Ask ignored (busy)");
 				return;
 			}
 
 			Run(() =>
 			{
 				var image = Capture();
+
+				Log("captured " + image.Length + " base64 chars");
 
 				overlay.Post(() => overlay.ShowResult("..."));
 
@@ -151,6 +179,8 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 				if (!any)
 				{
 					var fallback = Request(Fallback, AnswerPrompt, image);
+
+					Log("agnes -> " + (fallback ?? "(null)"));
 
 					lines.Add(Fallback.Label + ": " + (fallback ?? "(no answer)") + " (" + Fallback.Name + ")");
 				}

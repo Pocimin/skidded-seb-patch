@@ -31,6 +31,14 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 		[DllImport("user32.dll")]
 		private static extern int SetWindowLong(IntPtr hWnd, int index, int value);
 
+		[DllImport("user32.dll")]
+		private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+
+		private const uint MOD_SHIFT = 0x0004;
+		private const int WM_HOTKEY = 0x0312;
+		private const int HotkeyAnswer = 0x5A01;
+		private const int HotkeyExplain = 0x5801;
+
 		private readonly TextBlock text = new TextBlock
 		{
 			FontFamily = new FontFamily("Segoe UI"),
@@ -80,9 +88,55 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 			// Locked = restrictions back on. The answerer goes away with them.
 			Monitoring.InputLockState.LockStateChanged += OnLockStateChanged;
 
-			SourceInitialized += (s, e) => ApplyExStyles();
+			SourceInitialized += (s, e) =>
+			{
+				ApplyExStyles();
+				RegisterHotkeys();
+			};
 
 			Loaded += (s, e) => Reposition();
+		}
+
+		/// <summary>
+		/// A second, independent way in: the low-level keyboard hook can fail to deliver
+		/// (it depends on SEB's hook being alive), RegisterHotKey does not. Both firing is
+		/// harmless because the answerer debounces.
+		/// </summary>
+		private void RegisterHotkeys()
+		{
+			var handle = new WindowInteropHelper(this).Handle;
+
+			HwndSource.FromHwnd(handle)?.AddHook(HotkeyHook);
+
+			var answer = RegisterHotKey(handle, HotkeyAnswer, MOD_SHIFT, 0x5A);
+			var explain = RegisterHotKey(handle, HotkeyExplain, MOD_SHIFT, 0x58);
+
+			AutoAnswerer.Log("hotkeys: Shift+Z=" + answer + " Shift+X=" + explain);
+		}
+
+		private IntPtr HotkeyHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+		{
+			if (msg != WM_HOTKEY)
+			{
+				return IntPtr.Zero;
+			}
+
+			var id = wParam.ToInt32();
+
+			if (id == HotkeyAnswer)
+			{
+				AutoAnswerer.Log("hotkey Shift+Z");
+				Monitoring.InputLockState.RequestAnswer();
+				handled = true;
+			}
+			else if (id == HotkeyExplain)
+			{
+				AutoAnswerer.Log("hotkey Shift+X");
+				Monitoring.InputLockState.RequestExplain();
+				handled = true;
+			}
+
+			return IntPtr.Zero;
 		}
 
 		public bool IsVisibleNow
@@ -154,7 +208,19 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 
 			Left = area.Left + OverlayMargin;
 			Top = area.Bottom - ActualHeight - OverlayMargin;
+
+			// Topmost is not enough on its own: SEB's full-screen window is topmost too, and
+			// among topmost windows the last one raised wins. Raise ourselves explicitly.
+			var handle = new WindowInteropHelper(this).Handle;
+
+			if (handle != IntPtr.Zero)
+			{
+				SetWindowPos(handle, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+			}
 		}
+
+		[DllImport("user32.dll")]
+		private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
 
 		private void ApplyExStyles()
 		{
