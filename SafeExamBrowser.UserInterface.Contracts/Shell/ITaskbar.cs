@@ -78,6 +78,11 @@ namespace SafeExamBrowser.UserInterface.Contracts.Shell
 		void InitializeText(IText text);
 
 		/// <summary>
+		/// Hides the taskbar without closing it.
+		/// </summary>
+		void Hide();
+
+		/// <summary>
 		/// Registers the specified activator for the taskbar.
 		/// </summary>
 		void Register(ITaskbarActivator activator);

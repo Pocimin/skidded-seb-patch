@@ -223,6 +223,15 @@ namespace SafeExamBrowser.UserInterface.Desktop.Windows
 			Dispatcher.Invoke(base.Show);
 		}
 
+		void ITaskbar.Hide()
+		{
+			Dispatcher.Invoke(() =>
+			{
+				// Hide, never close: the taskbar must be able to come back with the same controls.
+				base.Hide();
+			});
+		}
+
 		private void Activator_Activated()
 		{
 			(this as ITaskbar).Focus(true);

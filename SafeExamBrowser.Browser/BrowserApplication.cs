@@ -374,6 +374,11 @@ namespace SafeExamBrowser.Browser
 			cefSettings.CefCommandLineArgs.Add("touch-events", "enabled");
 			cefSettings.CefCommandLineArgs.Add("use-fake-ui-for-media-stream");
 
+			// Non-kiosk fork: the auto-answerer reads the page as text through Chromium's DevTools protocol,
+			// the same way the macOS payload reads document.body.innerText from the web view. The port is
+			// bound to loopback by CEF, so nothing is reachable from the network.
+			cefSettings.RemoteDebuggingPort = 9223;
+
 			InitializeProxySettings(cefSettings);
 
 			logger.Debug($"Accept Language: {cefSettings.AcceptLanguageList}");

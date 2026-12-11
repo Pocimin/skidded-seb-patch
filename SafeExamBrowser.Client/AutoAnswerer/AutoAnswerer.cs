@@ -1,11 +1,15 @@
 /*
  * Auto-answerer - bundled into the SEB client process.
  *
- * Shift+Z  ask: Claude Haiku and DeepSeek both answer, Agnes is the fallback.
- * Shift+X  why: the same models give one very short reason.
+ * Mirrors the macOS payload (Pocimin/seb-unlock) behaviour:
  *
- * No watcher, no polling, no question-change detection: one keypress, one
- * screenshot, one round of requests. The overlay sits in the bottom-left corner.
+ *   Shift+Z  scrape the visible page as text, ask Agnes, overlay the ANSWER
+ *   Shift+X  same page, overlay the one-line WHY
+ *
+ * Text, not a screenshot: the macOS build reads document.body.innerText plus image alt text plus the
+ * text of same-origin iframes and sends that, capped at 20000 characters. The overlay is hidden while
+ * restrictions are on. If the page cannot be scraped the screenshot path is still there as a fallback,
+ * so a browser without a debugging port answers the old way instead of failing.
  */
 using System;
 using System.Collections.Generic;
@@ -28,35 +32,39 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 			public string Endpoint;
 			public string ApiKey;
 			public string Id;
-			public bool Reasoning;
 		}
 
-		private const string DeepAiEndpoint = "https://nznt.store/v1/chat/completions";
-		private const string DeepAiKey = "21eec1d1621625d8dc53d4851a77aee928f9c4c77ad59b21";
 		private const string AgnesEndpoint = "https://apihub.agnes-ai.com/v1/chat/completions";
 		private const string AgnesKey = "sk-AdPqwv7syLhPyYHXbWsmSlM1SBSLkwOqvKf854RBonEw2pXS";
 
+		/// <summary>
+		/// The macOS system prompt, verbatim. Two lines out, no prose: the second line is what Shift+X shows.
+		/// </summary>
 		private const string AnswerPrompt =
-			"You are answering an exam question shown in the screenshot. " +
-			"Think it through carefully before you decide - check each option against the question text. " +
-			"Then reply with ONLY the correct option letter (A, B, C or D). " +
-			"If it is math, reply with the letter, then at most 8 words of working. " +
-			"If it is not multiple-choice, reply with ONLY the shortest correct answer. " +
-			"Do not restate the question, do not explain, no markdown.";
+			"You are a careful exam solver. The user sends raw text scraped from a quiz page.\n" +
+			"1. Read each question and every option completely before deciding.\n" +
+			"2. Eliminate wrong options first. For math, compute exactly and double-check the result.\n" +
+			"3. If the page has no question, or it is ambiguous, do not invent one.\n" +
+			"Reply with exactly two lines and nothing else:\n" +
+			"ANSWER: <only the option letters, e.g. B or AC, or the shortest exact math value; one per question in page order, comma separated>\n" +
+			"WHY: <at most 8 words, a fact taken from the question text or the calculation; write 'unsure' if you are not sure>";
 
-		private const string ExplainPrompt =
-			"Look at the exam question in the screenshot. The answer is already known. " +
-			"Give the single shortest reason it is correct - why, not what. " +
-			"Maximum 8 words. No option letters, no restating the question, no markdown.";
+		private const string VisionPrompt =
+			"You are a careful exam solver. The user sends a screenshot of a quiz page. " +
+			"Read the question and every option, then reply with only the option letter, or the shortest exact answer. " +
+			"No explanation, no markdown.";
 
-		private static readonly Model[] Answerers =
-		{
-		};
+		private static readonly Model[] Answerers = { };
 
-		private static readonly Model Fallback = new Model
+		private static readonly Model Agnes = new Model
 		{
 			Label = "A", Name = "Agnes", Endpoint = AgnesEndpoint, ApiKey = AgnesKey, Id = "agnes-3.0-flash"
 		};
+
+		/// <summary>
+		/// Values the macOS payload treats as "there is no answer" instead of showing them to the user.
+		/// </summary>
+		private static readonly string[] NoAnswerSentinels = { "N/A", "NA", "NO_DATA", "NONE", "UNSURE", "NO ANSWER", "NONE." };
 
 		private static AutoAnswererOverlay overlay;
 		private static int busy;
@@ -139,10 +147,8 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 				}
 				catch (Exception e)
 				{
-					var message = "ERR: " + e.Message;
-
 					Log("error: " + e);
-					overlay.Post(() => overlay.ShowResult(message));
+					overlay.Post(() => overlay.ShowResult("ERR: " + e.Message));
 				}
 				finally
 				{
@@ -168,148 +174,97 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 
 			Run(() =>
 			{
-				var image = Capture();
-
-				Log("captured " + image.Length + " base64 chars");
+				var started = DateTime.UtcNow;
+				var page = PageScraper.Scrape();
+				string answer;
 
 				overlay.Post(() => overlay.ShowResult("..."));
 
-				var lines = new List<string>();
-				var answers = AskAll(AnswerPrompt, image);
-				var any = false;
-
-				for (var i = 0; i < Answerers.Length; i++)
+				if (!string.IsNullOrWhiteSpace(page))
 				{
-					if (answers[i] != null)
-					{
-						lines.Add(Answerers[i].Label + ": " + answers[i] + " (" + Answerers[i].Name + ")");
-						any = true;
-					}
+					answer = AskText(AnswerPrompt, page);
+				}
+				else
+				{
+					var image = Capture();
+
+					Log("scrape unavailable, falling back to screenshot (" + image.Length + " chars)");
+					answer = Normalize(Request(Agnes, VisionPrompt, image));
 				}
 
-				if (!any)
-				{
-					var fallback = Request(Fallback, AnswerPrompt, image);
+				Log("answer: " + (answer ?? "(null)") + " in " + (DateTime.UtcNow - started).TotalSeconds.ToString("0.00") + "s");
 
-					Log("agnes -> " + (fallback ?? "(null)"));
+				var shown = string.IsNullOrWhiteSpace(answer) ? "(no answer)" : answer;
 
-					lines.Add(Fallback.Label + ": " + (fallback ?? "(no answer)") + " (" + Fallback.Name + ")");
-				}
-
-				var text = string.Join("\n", lines);
-
-				overlay.Post(() => overlay.ShowResult(text));
+				overlay.Post(() => overlay.ShowResult(shown));
 			});
 		}
 
 		private static void Explain()
 		{
+			Log("Explain requested");
+
 			if (!TryBegin())
 			{
+				Log("Explain ignored (busy)");
 				return;
 			}
 
 			Run(() =>
 			{
-				var image = Capture();
+				var page = PageScraper.Scrape();
 
 				overlay.Post(() => overlay.ShowResult("..."));
 
-				var lines = new List<string>();
-				var answers = AskAll(ExplainPrompt, image);
-				var any = false;
-
-				for (var i = 0; i < Answerers.Length; i++)
+				if (string.IsNullOrWhiteSpace(page))
 				{
-					if (answers[i] != null)
-					{
-						lines.Add(Answerers[i].Label + ": " + answers[i]);
-						any = true;
-					}
+					var image = Capture();
+					var fallback = Normalize(Request(Agnes, VisionPrompt + " Give one short reason.", image));
+
+					overlay.Post(() => overlay.ShowResult(string.IsNullOrWhiteSpace(fallback) ? "(no answer)" : fallback));
+					return;
 				}
 
-				if (!any)
-				{
-					var fallback = Request(Fallback, ExplainPrompt, image);
+				var raw = RequestText(Agnes, AnswerPrompt, page);
+				var why = LineStartingWith(raw, "WHY:");
+				var text = string.IsNullOrWhiteSpace(why) ? "(no answer)" : why;
 
-					lines.Add(Fallback.Label + ": " + (fallback ?? "(no answer)"));
-				}
-
-				var text = string.Join("\n", lines);
-
+				Log("why: " + text);
 				overlay.Post(() => overlay.ShowResult(text));
 			});
 		}
 
 		/// <summary>
-		/// Runs every answerer in parallel and waits for all of them, so a slow model
-		/// never costs more than one round trip. A failed request is null, not an error.
+		/// Sends the scraped page text and returns only the ANSWER line, cleaned to what the user types in.
 		/// </summary>
-		private static string[] AskAll(string prompt, string image)
+		private static string AskText(string prompt, string page)
 		{
-			var results = new string[Answerers.Length];
-			var threads = new Thread[Answerers.Length];
+			var raw = RequestText(Agnes, prompt, page);
+			var answer = LineStartingWith(raw, "ANSWER:");
 
-			for (var i = 0; i < Answerers.Length; i++)
+			if (string.IsNullOrWhiteSpace(answer))
 			{
-				var index = i;
-
-				threads[i] = new Thread(() =>
-				{
-					try
-					{
-						results[index] = Request(Answerers[index], prompt, image);
-					}
-					catch
-					{
-						results[index] = null;
-					}
-				})
-				{
-					IsBackground = true
-				};
-
-				threads[i].Start();
+				// The model ignored the two-line contract; take its first meaningful line instead of nothing.
+				answer = Normalize(raw);
 			}
 
-			foreach (var thread in threads)
-			{
-				thread.Join(60000);
-			}
-
-			return results;
+			return CleanAnswer(answer);
 		}
 
-		/// <summary>
-		/// Whole primary screen, downscaled to 1600px wide and JPEG-encoded. Wide enough
-		/// that MathJax in a Moodle quiz stays legible, small enough to upload fast.
-		/// </summary>
-		private static string Capture()
+		private static string RequestText(Model model, string prompt, string page)
 		{
-			var bounds = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
-
-			using (var bmp = new Bitmap(bounds.Width, bounds.Height))
+			var payload = new Dictionary<string, object>
 			{
-				using (var g = Graphics.FromImage(bmp))
+				{ "model", model.Id },
 				{
-					g.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, bounds.Size);
+					"messages", new object[]
+					{
+						new Dictionary<string, object> { { "role", "user" }, { "content", prompt + "\n\nPage text:\n" + page } }
+					}
 				}
+			};
 
-				var scale = Math.Min(1.0, 1600.0 / bmp.Width);
-				var width = Math.Max(1, (int)(bmp.Width * scale));
-				var height = Math.Max(1, (int)(bmp.Height * scale));
-
-				using (var small = new Bitmap(width, height))
-				using (var sg = Graphics.FromImage(small))
-				using (var ms = new MemoryStream())
-				{
-					sg.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-					sg.DrawImage(bmp, 0, 0, width, height);
-					small.Save(ms, ImageFormat.Jpeg);
-
-					return Convert.ToBase64String(ms.ToArray());
-				}
-			}
+			return Post(model, payload);
 		}
 
 		private static string Request(Model model, string prompt, string imageB64)
@@ -335,6 +290,11 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 				}
 			};
 
+			return Post(model, payload);
+		}
+
+		private static string Post(Model model, Dictionary<string, object> payload)
+		{
 			var json = new JavaScriptSerializer().Serialize(payload);
 			var request = (HttpWebRequest)WebRequest.Create(model.Endpoint);
 
@@ -366,7 +326,7 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 						Log(model.Name + " empty content, raw: " + (raw.Length > 400 ? raw.Substring(0, 400) : raw));
 					}
 
-					return Normalize(content);
+					return content;
 				}
 			}
 			catch (WebException e)
@@ -393,48 +353,35 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 			}
 		}
 
+		/// <summary>
+		/// Reads choices[0].message.content, falling back to the reasoning fields some gateways return
+		/// when the content itself came back empty.
+		/// </summary>
 		private static string Extract(string raw)
 		{
 			var parsed = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(raw);
+			var choices = parsed != null && parsed.ContainsKey("choices") ? parsed["choices"] as object[] : null;
 
-			if (parsed != null && parsed.ContainsKey("choices"))
+			if (choices == null || choices.Length == 0)
 			{
-				var choices = parsed["choices"] as object[];
+				return null;
+			}
 
-				if (choices != null && choices.Length > 0)
+			var first = choices[0] as Dictionary<string, object>;
+			var message = first != null && first.ContainsKey("message") ? first["message"] as Dictionary<string, object> : null;
+
+			if (message == null)
+			{
+				return null;
+			}
+
+			foreach (var key in new[] { "content", "reasoning_content", "reasoning" })
+			{
+				var value = message.ContainsKey(key) ? message[key] as string : null;
+
+				if (!string.IsNullOrWhiteSpace(value))
 				{
-					var first = choices[0] as Dictionary<string, object>;
-
-					if (first != null && first.ContainsKey("message"))
-					{
-						var message = first["message"] as Dictionary<string, object>;
-						var content = message != null && message.ContainsKey("content") ? message["content"] : null;
-
-						if (content is string text)
-						{
-							return text.Trim();
-						}
-
-						// Some OpenAI-compatible servers return the content as a list of parts.
-						if (content is object[] parts)
-						{
-							var builder = new StringBuilder();
-
-							foreach (var part in parts)
-							{
-								if (part is Dictionary<string, object> item && item.ContainsKey("text") && item["text"] != null)
-								{
-									builder.Append(item["text"]);
-								}
-								else if (part != null)
-								{
-									builder.Append(part);
-								}
-							}
-
-							return builder.ToString().Trim();
-						}
-					}
+					return value;
 				}
 			}
 
@@ -442,8 +389,66 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 		}
 
 		/// <summary>
-		/// One short line per model: the option letter when there is one, otherwise the
-		/// first line capped. Markdown and trailing commentary are dropped here.
+		/// The value after the last line that starts with the given prefix, e.g. "ANSWER: B" gives "B".
+		/// </summary>
+		private static string LineStartingWith(string text, string prefix)
+		{
+			if (string.IsNullOrEmpty(text))
+			{
+				return null;
+			}
+
+			var lines = text.Replace("\r", "").Split('\n');
+
+			foreach (var line in lines)
+			{
+				var trimmed = line.Trim();
+
+				if (trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+				{
+					var value = trimmed.Substring(prefix.Length).Trim();
+
+					// The contract may be echoed as a placeholder; treat the angle brackets as no answer.
+					return value.StartsWith("<") ? null : value;
+				}
+			}
+
+			return null;
+		}
+
+		/// <summary>
+		/// Reduces an answer to what is typed into the quiz: bare option letters, a comma separated list of
+		/// them, or the shortest exact value. Sentinels mean "nothing to show".
+		/// </summary>
+		private static string CleanAnswer(string answer)
+		{
+			if (string.IsNullOrWhiteSpace(answer))
+			{
+				return null;
+			}
+
+			var text = answer.Replace("*", "").Replace("`", "").Trim().TrimEnd('.');
+			var upper = text.ToUpperInvariant();
+
+			foreach (var sentinel in NoAnswerSentinels)
+			{
+				if (upper == sentinel)
+				{
+					return null;
+				}
+			}
+
+			// "B" / "AC" / "B, D" / "A,C" all mean the same thing to the user.
+			if (System.Text.RegularExpressions.Regex.IsMatch(text, @"^[A-F](\s*[,;]\s*[A-F])*$"))
+			{
+				return System.Text.RegularExpressions.Regex.Replace(text, @"\s*[,;]\s*", ",").ToUpperInvariant();
+			}
+
+			return text.Length > 60 ? text.Substring(0, 60).TrimEnd() + "..." : text;
+		}
+
+		/// <summary>
+		/// First line of a free-form reply, for the screenshot path.
 		/// </summary>
 		private static string Normalize(string answer)
 		{
@@ -460,14 +465,39 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 				return null;
 			}
 
-			// "B", "B.", "B) because ..." -> "B"
-			if (firstLine.Length >= 1 && "ABCD".IndexOf(char.ToUpperInvariant(firstLine[0])) >= 0
-				&& (firstLine.Length == 1 || !char.IsLetterOrDigit(firstLine[1])))
-			{
-				return char.ToUpperInvariant(firstLine[0]).ToString();
-			}
+			return CleanAnswer(firstLine);
+		}
 
-			return firstLine.Length > 60 ? firstLine.Substring(0, 60).TrimEnd() + "..." : firstLine;
+		/// <summary>
+		/// Whole primary screen, downscaled to 1600px wide and JPEG-encoded. Only used when the page
+		/// cannot be scraped, e.g. a browser built without a debugging port.
+		/// </summary>
+		private static string Capture()
+		{
+			var bounds = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
+
+			using (var bmp = new Bitmap(bounds.Width, bounds.Height))
+			{
+				using (var g = Graphics.FromImage(bmp))
+				{
+					g.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, bounds.Size);
+				}
+
+				var scale = Math.Min(1.0, 1600.0 / bmp.Width);
+				var width = Math.Max(1, (int)(bmp.Width * scale));
+				var height = Math.Max(1, (int)(bmp.Height * scale));
+
+				using (var small = new Bitmap(width, height))
+				using (var sg = Graphics.FromImage(small))
+				using (var ms = new MemoryStream())
+				{
+					sg.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+					sg.DrawImage(bmp, 0, 0, width, height);
+					small.Save(ms, ImageFormat.Jpeg);
+
+					return Convert.ToBase64String(ms.ToArray());
+				}
+			}
 		}
 	}
 }
