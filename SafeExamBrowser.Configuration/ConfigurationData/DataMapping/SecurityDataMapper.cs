@@ -165,12 +165,13 @@ namespace SafeExamBrowser.Configuration.ConfigurationData.DataMapping
 
 		private void MapQuitPasswordHash(AppSettings settings, object value)
 		{
-			//if (value is string hash)
-			//{
-			//	settings.Security.QuitPasswordHash = hash;
-			//}
-			settings.Security.QuitPasswordHash = "";
+			// Non-kiosk fork: the quit password is only demanded while the session is locked (the
+			// Shift+/ restriction state), so the hash has to survive configuration mapping.
+			if (value is string hash)
+			{
+				settings.Security.QuitPasswordHash = hash;
 			}
+		}
 
 		private void MapClipboardPolicy(AppSettings settings, object value)
 		{

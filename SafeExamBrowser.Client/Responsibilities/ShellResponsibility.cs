@@ -134,7 +134,11 @@ namespace SafeExamBrowser.Client.Responsibilities
 		private bool TryInitiateShutdown()
 		{
 			var hasQuitPassword = !string.IsNullOrEmpty(Settings.Security.QuitPasswordHash);
-			var initiateShutdown = hasQuitPassword ? TryValidateQuitPassword() : TryConfirmShutdown();
+
+			// Non-kiosk fork: the quit password is the exam configuration's lock, so it is only asked
+			// for while the session is locked (restrictions on). Unlocked sessions get the plain
+			// yes/no confirmation - that is the whole point of the Shift+/ toggle.
+			var initiateShutdown = hasQuitPassword && SafeExamBrowser.Monitoring.InputLockState.IsLocked ? TryValidateQuitPassword() : TryConfirmShutdown();
 			var success = false;
 
 			if (initiateShutdown)
