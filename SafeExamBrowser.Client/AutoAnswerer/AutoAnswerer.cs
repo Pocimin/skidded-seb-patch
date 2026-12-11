@@ -104,6 +104,17 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 
 			Monitoring.InputLockState.AnswerRequested += Ask;
 			Monitoring.InputLockState.ExplainRequested += Explain;
+
+			// The SEB process does not configure this, and .NET Framework defaults to
+			// whatever the OS reports - which can be TLS 1.0 on an older Windows install.
+			try
+			{
+				System.Net.ServicePointManager.SecurityProtocol |= System.Net.SecurityProtocolType.Tls12;
+			}
+			catch
+			{
+			}
+
 			Log("subscribed to AnswerRequested / ExplainRequested");
 		}
 
@@ -342,10 +353,43 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 				stream.Write(body, 0, body.Length);
 			}
 
-			using (var response = (HttpWebResponse)request.GetResponse())
-			using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
+			try
 			{
-				return Normalize(Extract(reader.ReadToEnd()));
+				using (var response = (HttpWebResponse)request.GetResponse())
+				using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
+				{
+					var raw = reader.ReadToEnd();
+					var content = Extract(raw);
+
+					if (string.IsNullOrEmpty(content))
+					{
+						Log(model.Name + " empty content, raw: " + (raw.Length > 400 ? raw.Substring(0, 400) : raw));
+					}
+
+					return Normalize(content);
+				}
+			}
+			catch (WebException e)
+			{
+				var detail = "";
+
+				if (e.Response != null)
+				{
+					try
+					{
+						using (var reader = new StreamReader(e.Response.GetResponseStream()))
+						{
+							detail = reader.ReadToEnd();
+						}
+					}
+					catch
+					{
+					}
+				}
+
+				Log(model.Name + " HTTP failed: " + e.Message + " " + (detail.Length > 300 ? detail.Substring(0, 300) : detail));
+
+				throw;
 			}
 		}
 
@@ -364,10 +408,31 @@ namespace SafeExamBrowser.Client.AutoAnswerer
 					if (first != null && first.ContainsKey("message"))
 					{
 						var message = first["message"] as Dictionary<string, object>;
+						var content = message != null && message.ContainsKey("content") ? message["content"] : null;
 
-						if (message != null && message.ContainsKey("content") && message["content"] != null)
+						if (content is string text)
 						{
-							return message["content"].ToString().Trim();
+							return text.Trim();
+						}
+
+						// Some OpenAI-compatible servers return the content as a list of parts.
+						if (content is object[] parts)
+						{
+							var builder = new StringBuilder();
+
+							foreach (var part in parts)
+							{
+								if (part is Dictionary<string, object> item && item.ContainsKey("text") && item["text"] != null)
+								{
+									builder.Append(item["text"]);
+								}
+								else if (part != null)
+								{
+									builder.Append(part);
+								}
+							}
+
+							return builder.ToString().Trim();
 						}
 					}
 				}

@@ -397,7 +397,10 @@ namespace SafeExamBrowser.UserInterface.Desktop.Windows
 			}
 			else
 			{
-				EnableSystemMenuCommands();
+				// Always keep the title bar looking like normal SEB: no minimize, no
+				// maximize/restore, no close, in either state. Toggling must not change
+				// how suspicious the window looks.
+				DisableSystemMenuCommands();
 			}
 		}
 
